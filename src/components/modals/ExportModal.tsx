@@ -48,7 +48,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
 
         <div className="py-4 space-y-4">
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Download an offline backup copy of your complete data as <code className="font-mono text-blue-600 dark:text-blue-400">placement-tracker.json</code>.
+            Download an offline backup copy of your complete data as <code className="font-mono text-blue-600 dark:text-blue-400">bookmark.json</code>.
           </p>
 
           {/* Dataset Summary Card */}
@@ -63,7 +63,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400">Google Drive Location</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">My Drive/Placement Tracker/placement-tracker.json</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">My Drive/bookmarks/bookmark.json</span>
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400">Last Synced</span>
@@ -99,7 +99,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-all cursor-pointer"
           >
             <Download className="w-4 h-4" />
-            <span>Download placement-tracker.json</span>
+            <span>Download bookmark.json</span>
           </button>
         </div>
       </div>

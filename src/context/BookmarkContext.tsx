@@ -309,7 +309,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
 
         if (driveData.isNew) {
-          addToast('Created "Placement Tracker" folder & placement-tracker.json in your Google Drive!', 'info');
+          addToast('Created "bookmarks" folder & bookmark.json in your Google Drive!', 'info');
         } else {
           addToast(`Loaded ${driveData.dataset.bookmarks.length} bookmarks from Google Drive`, 'success');
         }
@@ -918,11 +918,11 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(dataset, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', 'placement-tracker.json');
+    downloadAnchor.setAttribute('download', 'bookmark.json');
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
-    addToast('Exported placement-tracker.json', 'success');
+    addToast('Exported bookmark.json', 'success');
   };
 
   // Filter & Search Logic

@@ -28,7 +28,7 @@ export const ConflictDialog: React.FC = () => {
               Google Drive Sync Conflict Detected
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              A newer version of <code className="font-mono">placement-tracker.json</code> was saved on Google Drive from another tab, device, or session.
+              A newer version of <code className="font-mono">bookmark.json</code> was saved on Google Drive from another tab, device, or session.
             </p>
           </div>
         </div>

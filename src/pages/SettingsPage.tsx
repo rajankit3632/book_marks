@@ -180,7 +180,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Target Path:</span>
             <span className="font-mono text-slate-800 dark:text-slate-200">
-              My Drive/Placement Tracker/placement-tracker.json
+              My Drive/bookmarks/bookmark.json
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -223,7 +223,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <Download className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
             <div>
               <div className="text-xs font-bold text-slate-900 dark:text-white">Export & Backup</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Download placement-tracker.json</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Download bookmark.json</div>
             </div>
           </button>
 
@@ -268,7 +268,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             Save. Organize. Find.
           </div>
           <p className="leading-relaxed text-slate-500">
-            A standalone personal bookmark manager designed for fast everyday productivity. Your bookmarks are saved directly into your own Google Drive account (<code className="font-mono">My Drive / Placement Tracker / placement-tracker.json</code>) without any intermediate database or third-party storage.
+            A standalone personal bookmark manager designed for fast everyday productivity. Your bookmarks are saved directly into your own Google Drive account (<code className="font-mono">My Drive / bookmarks / bookmark.json</code>) without any intermediate database or third-party storage.
           </p>
         </div>
       </section>

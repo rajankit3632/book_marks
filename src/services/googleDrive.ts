@@ -1,9 +1,8 @@
 import { BookmarkDataset, Bookmark } from '../types/bookmark';
 
-const PRIMARY_FOLDER_NAME = 'Placement Tracker';
-const FILE_NAME = 'placement-tracker.json';
-const LEGACY_FOLDER_NAME = 'Bookmarks';
-const LEGACY_FILE_NAME = 'bookmarks.json';
+const PRIMARY_FOLDER_NAME = 'bookmarks';
+const FILE_NAME = 'bookmark.json';
+const LEGACY_FILE_NAMES = ['placement-tracker.json', 'bookmarks.json'];
 
 export interface DriveFileInfo {
   id: string;
@@ -64,11 +63,11 @@ export function validateBookmarkDataset(data: any): BookmarkDataset {
 }
 
 /**
- * Finds the "Placement Tracker" folder in My Drive
+ * Finds the "bookmarks" folder in My Drive (or legacy folders for backwards compatibility)
  */
 export async function findBookmarksFolder(token: string): Promise<string | null> {
   const query = encodeURIComponent(
-    `(name = '${PRIMARY_FOLDER_NAME}' or name = '${LEGACY_FOLDER_NAME}' or name = 'bookmarks') and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+    `(name = '${PRIMARY_FOLDER_NAME}' or name = 'Bookmarks' or name = 'Placement Tracker') and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
   );
   const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&pageSize=10`;
 
@@ -84,15 +83,25 @@ export async function findBookmarksFolder(token: string): Promise<string | null>
 
   const data = await response.json();
   if (data.files && data.files.length > 0) {
-    // Prefer exact match for 'Placement Tracker' if multiple exist
+    // Prefer exact match for 'bookmarks' if multiple exist
     const exact = data.files.find((f: any) => f.name === PRIMARY_FOLDER_NAME);
-    return exact ? exact.id : data.files[0].id;
+    if (exact) return exact.id;
+
+    // Next fallback: 'Bookmarks'
+    const legacyBookmarks = data.files.find((f: any) => f.name === 'Bookmarks');
+    if (legacyBookmarks) return legacyBookmarks.id;
+
+    // Next fallback: 'Placement Tracker'
+    const legacyPlacement = data.files.find((f: any) => f.name === 'Placement Tracker');
+    if (legacyPlacement) return legacyPlacement.id;
+
+    return data.files[0].id;
   }
   return null;
 }
 
 /**
- * Creates the "Placement Tracker" folder in My Drive
+ * Creates the "bookmarks" folder in My Drive
  */
 export async function createBookmarksFolder(token: string): Promise<string> {
   const metadata = {
@@ -111,7 +120,7 @@ export async function createBookmarksFolder(token: string): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to create Placement Tracker folder in Google Drive (${response.status})`);
+    throw new Error(`Failed to create bookmarks folder in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
@@ -119,11 +128,11 @@ export async function createBookmarksFolder(token: string): Promise<string> {
 }
 
 /**
- * Finds the "placement-tracker.json" file inside the specified folder
+ * Finds the "bookmark.json" file inside the specified folder, or legacy files if migration is needed
  */
 export async function findBookmarksFile(folderId: string, token: string): Promise<DriveFileInfo | null> {
   const query = encodeURIComponent(
-    `(name = '${FILE_NAME}' or name = '${LEGACY_FILE_NAME}') and '${folderId}' in parents and trashed = false`
+    `(name = '${FILE_NAME}' or name = '${LEGACY_FILE_NAMES[0]}' or name = '${LEGACY_FILE_NAMES[1]}') and '${folderId}' in parents and trashed = false`
   );
   const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime,size)&pageSize=10`;
 
@@ -132,14 +141,45 @@ export async function findBookmarksFile(folderId: string, token: string): Promis
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to check for placement-tracker.json in Google Drive (${response.status})`);
+    throw new Error(`Failed to check for ${FILE_NAME} in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
   if (data.files && data.files.length > 0) {
-    // Prefer exact match for placement-tracker.json
+    // 1. Prefer exact match for canonical 'bookmark.json'
     const exact = data.files.find((f: any) => f.name === FILE_NAME);
-    const file = exact || data.files[0];
+    if (exact) {
+      return {
+        id: exact.id,
+        name: exact.name,
+        modifiedTime: exact.modifiedTime,
+        size: exact.size,
+      };
+    }
+
+    // 2. Fallback to existing 'placement-tracker.json' for migration
+    const legacyPt = data.files.find((f: any) => f.name === 'placement-tracker.json');
+    if (legacyPt) {
+      return {
+        id: legacyPt.id,
+        name: legacyPt.name,
+        modifiedTime: legacyPt.modifiedTime,
+        size: legacyPt.size,
+      };
+    }
+
+    // 3. Fallback to existing 'bookmarks.json'
+    const legacyBm = data.files.find((f: any) => f.name === 'bookmarks.json');
+    if (legacyBm) {
+      return {
+        id: legacyBm.id,
+        name: legacyBm.name,
+        modifiedTime: legacyBm.modifiedTime,
+        size: legacyBm.size,
+      };
+    }
+
+    const file = data.files[0];
     return {
       id: file.id,
       name: file.name,
@@ -151,7 +191,7 @@ export async function findBookmarksFile(folderId: string, token: string): Promis
 }
 
 /**
- * Reads bookmarks.json content directly from Google Drive
+ * Reads bookmark.json content directly from Google Drive
  */
 export async function readBookmarksFile(
   fileId: string,
@@ -163,7 +203,7 @@ export async function readBookmarksFile(
   });
 
   if (!metaRes.ok) {
-    if (metaRes.status === 404) throw new Error('bookmarks.json file was not found in Google Drive');
+    if (metaRes.status === 404) throw new Error(`${FILE_NAME} file was not found in Google Drive`);
     throw new Error(`Failed to fetch file metadata (${metaRes.status})`);
   }
 
@@ -177,7 +217,7 @@ export async function readBookmarksFile(
   });
 
   if (!contentRes.ok) {
-    throw new Error(`Failed to read bookmarks.json content (${contentRes.status})`);
+    throw new Error(`Failed to read ${FILE_NAME} content (${contentRes.status})`);
   }
 
   const rawJson = await contentRes.json();
@@ -187,7 +227,7 @@ export async function readBookmarksFile(
 }
 
 /**
- * Creates bookmarks.json inside the Bookmarks folder using Drive multipart upload
+ * Creates bookmark.json inside the bookmarks folder using Drive multipart upload
  */
 export async function createBookmarksFile(
   folderId: string,
@@ -198,7 +238,7 @@ export async function createBookmarksFile(
     name: FILE_NAME,
     mimeType: 'application/json',
     parents: [folderId],
-    description: 'Bookmarks data repository created by BOOKMARKS app',
+    description: 'Bookmarks data repository created by Bookmarks app',
   };
 
   const boundary = '-------bookmarks_boundary_' + Date.now();
@@ -227,7 +267,7 @@ export async function createBookmarksFile(
   );
 
   if (!response.ok) {
-    throw new Error(`Failed to create bookmarks.json in Google Drive (${response.status})`);
+    throw new Error(`Failed to create ${FILE_NAME} in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
@@ -240,7 +280,7 @@ export async function createBookmarksFile(
 }
 
 /**
- * Updates bookmarks.json in Google Drive with safe conflict checking
+ * Updates bookmark.json in Google Drive with safe conflict checking
  */
 export async function updateBookmarksFile(
   fileId: string,
@@ -290,7 +330,7 @@ export async function updateBookmarksFile(
   if (!response.ok) {
     if (response.status === 401) throw new Error('Session expired. Please sign in again.');
     if (response.status === 403) throw new Error('Permission denied updating Google Drive file.');
-    throw new Error(`Failed to update bookmarks.json in Google Drive (${response.status})`);
+    throw new Error(`Failed to update ${FILE_NAME} in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
@@ -301,10 +341,11 @@ export async function updateBookmarksFile(
 }
 
 /**
- * Initializes or loads the user's Bookmarks folder and bookmarks.json file
+ * Initializes or loads the user's bookmarks folder and canonical bookmark.json file.
+ * Safely migrates existing users from placement-tracker.json to bookmark.json without deleting old files.
  */
 export async function initializeDriveBookmarks(token: string): Promise<DriveInitResult> {
-  // 1. Check whether Bookmarks folder exists
+  // 1. Check whether bookmarks folder exists
   let folderId = await findBookmarksFolder(token);
   let isNew = false;
 
@@ -313,11 +354,11 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
     isNew = true;
   }
 
-  // 2. Check whether bookmarks.json exists inside the folder
+  // 2. Check for bookmark.json (or existing legacy file) inside the folder
   let fileInfo = await findBookmarksFile(folderId, token);
 
   if (!fileInfo) {
-    // 3. Create initial bookmarks.json
+    // 3. New user: Create initial canonical bookmark.json (do NOT create placement-tracker.json)
     const initialDataset: BookmarkDataset = {
       version: 1,
       updatedAt: new Date().toISOString(),
@@ -335,14 +376,31 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
     };
   }
 
-  // 4. Load existing dataset
-  const { dataset, etag, modifiedTime } = await readBookmarksFile(fileInfo.id, token);
+  // If canonical bookmark.json is already present, load it directly
+  if (fileInfo.name === FILE_NAME) {
+    const { dataset, etag, modifiedTime } = await readBookmarksFile(fileInfo.id, token);
+    return {
+      folderId,
+      fileId: fileInfo.id,
+      dataset,
+      etag,
+      modifiedTime,
+      isNew: false,
+    };
+  }
+
+  // Existing user with legacy file (e.g. placement-tracker.json):
+  // Safely read the existing data, then create canonical bookmark.json as the active file.
+  // Note: We do NOT delete placement-tracker.json.
+  const { dataset } = await readBookmarksFile(fileInfo.id, token);
+  const created = await createBookmarksFile(folderId, dataset, token);
+
   return {
     folderId,
-    fileId: fileInfo.id,
+    fileId: created.fileId,
     dataset,
-    etag,
-    modifiedTime,
+    etag: created.etag,
+    modifiedTime: created.modifiedTime,
     isNew: false,
   };
 }

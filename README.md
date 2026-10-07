@@ -16,12 +16,12 @@ Unlike traditional bookmark managers that store your private browsing bookmarks 
 ```
 My Drive
 └── bookmarks/
-    └── bookmarks.json
+    └── bookmark.json
 ```
 
 - When you sign in for the first time, Bookmarks creates a dedicated folder called **bookmarks** in the root of your Google Drive.
-- Inside that folder, it initializes and manages **`bookmarks.json`**.
-- Every bookmark addition, edit, deletion, category reassignment, tag change, and note update is safely synchronized to `bookmarks.json`.
+- Inside that folder, it initializes and manages **`bookmark.json`**.
+- Every bookmark addition, edit, deletion, category reassignment, tag change, and note update is safely synchronized to `bookmark.json`.
 - Zero proprietary databases or external services. 100% private to your Google account.
 
 ---
@@ -59,7 +59,7 @@ My Drive
 
 6. **Import, Export & Backup**:
    - **Import**: Validate JSON files with statistics on valid, invalid, and duplicate links, plus options to skip or import duplicates.
-   - **Export**: One-click download of `bookmarks.json` without any sensitive tokens or secrets.
+   - **Export**: One-click download of `bookmark.json` without any sensitive tokens or secrets.
 
 7. **Theming & Responsiveness**:
    - Clean, professional design with **Light**, **Dark**, and **System** mode support.
@@ -202,6 +202,6 @@ VITE_GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
 ## Security Notes
 
 - **Zero Secrets in Frontend**: OAuth client secrets are never used in frontend browser code.
-- **Principle of Least Privilege**: Bookmarks requests only the `drive.file` scope, meaning it can only see and access files created by the application itself (`bookmarks/bookmarks.json`), and has zero access to any other files in your Google Drive.
+- **Principle of Least Privilege**: Bookmarks requests only the `drive.file` scope, meaning it can only see and access files created by the application itself (`bookmarks/bookmark.json`), and has zero access to any other files in your Google Drive.
 - **No Remote Databases**: No third-party servers, proprietary databases, or external services ever store your bookmark data.
 - **Conflict Safety**: Remote modified timestamps are verified prior to syncing to prevent overwriting newer changes made in other tabs or devices.
