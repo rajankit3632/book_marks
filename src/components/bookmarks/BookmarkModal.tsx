@@ -230,7 +230,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isEditing
                 ? 'Update bookmark information and sync to Google Drive.'
-                : 'Save website to bookmarks.json in your Google Drive.'}
+                : 'Save website directly to your Google Drive.'}
             </p>
           </div>
           <button

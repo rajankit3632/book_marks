@@ -1,68 +1,170 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useBookmarks } from '../context/BookmarkContext';
-import { getGoogleClientId, setCustomClientId } from '../services/googleAuth';
+import {
+  getGoogleClientId,
+  ensureGisLoaded,
+  isGisLoaded,
+} from '../services/googleAuth';
 import {
   BookmarkCheck,
-  Shield,
-  HardDrive,
-  Sparkles,
-  HelpCircle,
-  Key,
+  AlertCircle,
   ExternalLink,
-  ChevronDown,
-  ChevronUp,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithGoogle, loginWithDirectToken, isAuthenticating, loginError } = useBookmarks();
+  const { loginWithGoogle, isAuthenticating, loginError } = useBookmarks();
 
-  const envClientId = getGoogleClientId();
-  const [customClientIdInput, setCustomClientIdInput] = useState(envClientId);
-  const [directTokenInput, setDirectTokenInput] = useState('');
-  const [showAdvancedAuth, setShowAdvancedAuth] = useState(!envClientId);
-  const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const vercelOrigin = 'https://book-marks-one.vercel.app';
+
+  // Pre-load Google Identity Services library on page load
+  useEffect(() => {
+    if (!isGisLoaded()) {
+      ensureGisLoaded().then((ready) => {
+        console.log('[Google Auth] GIS library pre-load status:', ready);
+      });
+    }
+  }, []);
+
+  const handleCopy = (text: string, key: string) => {
+    try {
+      navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2500);
+    } catch {
+      // Clipboard fallback
+    }
+  };
 
   const handleSignIn = async () => {
-    if (customClientIdInput.trim() && customClientIdInput !== envClientId) {
-      setCustomClientId(customClientIdInput.trim());
-    }
-    await loginWithGoogle(customClientIdInput.trim() || undefined);
+    const clientIdToUse = getGoogleClientId();
+    console.log('[LoginPage] Initiating Google Sign-In with Client ID:', clientIdToUse);
+    console.log('[LoginPage] Origin making request:', currentOrigin);
+
+    await loginWithGoogle(clientIdToUse || undefined);
   };
 
-  const handleDirectTokenSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (directTokenInput.trim()) {
-      await loginWithDirectToken(directTokenInput.trim());
-    }
-  };
+  const isPopupClosedError = loginError?.toLowerCase().includes('popup') || loginError?.toLowerCase().includes('origin');
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative overflow-hidden">
       {/* Subtle background glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-500/10 dark:bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
 
-      <main className="w-full max-w-md relative z-10">
+      <main className="w-full max-w-md relative z-10 space-y-5">
         {/* Brand Header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-500/20 mb-4 animate-scale-up">
-            <BookmarkCheck className="w-8 h-8" />
+        <div className="text-center">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-500/20 mb-3 animate-scale-up">
+            <BookmarkCheck className="w-7 h-7" />
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white uppercase">
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white uppercase tracking-wider">
             Bookmarks
           </h1>
-          <p className="text-sm font-semibold text-blue-600 dark:text-blue-400 mt-1 tracking-wider uppercase">
+          <p className="text-xs font-bold text-blue-600 dark:text-blue-400 mt-1 tracking-widest uppercase">
             Save. Organize. Find.
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-xs mx-auto">
-            Your personal bookmark manager, securely stored in your own Google Drive.
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
+            Your personal bookmarks, saved directly in your Google Drive without intermediate databases.
           </p>
         </div>
 
         {/* Login Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl p-6 sm:p-8 space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl p-6 sm:p-7 space-y-4">
+          {/* Detailed Error Box if error occurs */}
           {loginError && (
-            <div className="p-3 text-xs rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900 leading-relaxed">
-              {loginError}
+            <div className="p-4 text-xs rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900 leading-relaxed space-y-3">
+              <div className="font-semibold flex items-center gap-2 text-rose-900 dark:text-rose-100">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>Google Sign-In Notice</span>
+              </div>
+              <p className="text-rose-700 dark:text-rose-300 text-[11px]">{loginError}</p>
+
+              {/* Actionable Origin Helper inside Error */}
+              {isPopupClosedError && (
+                <div className="p-3 bg-white/95 dark:bg-slate-900/95 rounded-xl border border-rose-200 dark:border-rose-900 space-y-2.5 text-[11px]">
+                  <div className="font-bold text-slate-800 dark:text-slate-200">
+                    How to fix &quot;Error 401: invalid_client / no registered origin&quot;:
+                  </div>
+                  <div className="space-y-1.5 text-slate-600 dark:text-slate-300">
+                    <p>
+                      1. Open{' '}
+                      <a
+                        href="https://console.cloud.google.com/apis/credentials"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 font-semibold underline inline-flex items-center gap-0.5"
+                      >
+                        Google Cloud Console Credentials
+                        <ExternalLink className="w-2.5 h-2.5 inline" />
+                      </a>
+                    </p>
+                    <p>2. Click your OAuth 2.0 Web Client ID.</p>
+                    <p>3. Under <strong>Authorized JavaScript origins</strong>, ensure both origins below are added:</p>
+                  </div>
+
+                  {/* Origin 1: Current development / preview origin */}
+                  <div className="p-2 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                    <div className="truncate">
+                      <span className="text-[10px] text-slate-400 block">Current Environment Origin:</span>
+                      <span className="font-mono text-slate-800 dark:text-slate-200 text-[11px] font-semibold select-all">
+                        {currentOrigin}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => handleCopy(currentOrigin, 'error_current')}
+                      className="px-2 py-1 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 rounded-md font-semibold text-[10px] shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Copy origin"
+                    >
+                      {copiedKey === 'error_current' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Origin 2: Production Vercel origin */}
+                  <div className="p-2 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                    <div className="truncate">
+                      <span className="text-[10px] text-slate-400 block">Production Vercel Origin:</span>
+                      <span className="font-mono text-slate-800 dark:text-slate-200 text-[11px] font-semibold select-all">
+                        {vercelOrigin}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => handleCopy(vercelOrigin, 'error_vercel')}
+                      className="px-2 py-1 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 rounded-md font-semibold text-[10px] shrink-0 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Copy origin"
+                    >
+                      {copiedKey === 'error_vercel' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <p className="text-[10px] text-slate-500 italic">
+                    Note: Changes in Google Cloud Console typically take 2 to 5 minutes to propagate.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -70,7 +172,7 @@ export const LoginPage: React.FC = () => {
           <button
             onClick={handleSignIn}
             disabled={isAuthenticating}
-            className="w-full flex items-center justify-center gap-3 px-5 py-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold text-sm shadow-xs hover:bg-slate-50 dark:hover:bg-slate-700/80 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
+            className="w-full flex items-center justify-center gap-3 px-5 py-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold text-sm shadow-xs hover:bg-slate-50 dark:hover:bg-slate-750 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
           >
             {/* Official Google SVG Icon */}
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48">
@@ -91,112 +193,12 @@ export const LoginPage: React.FC = () => {
                 d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
               />
             </svg>
-            <span>{isAuthenticating ? 'Signing in...' : 'Continue with Google'}</span>
+            <span>{isAuthenticating ? 'Connecting to Google...' : 'Continue with Google'}</span>
           </button>
-
-          {/* Value Propositions */}
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
-            {envClientId && (
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-medium">
-                <Shield className="w-4 h-4 shrink-0" />
-                <span>Google OAuth 2.0 Web Client configured</span>
-              </div>
-            )}
-            <div className="flex items-center gap-2">
-              <HardDrive className="w-4 h-4 text-blue-500 shrink-0" />
-              <span>Direct storage in <strong>My Drive/bookmarks/bookmarks.json</strong></span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span>100% private: no third-party database or trackers</span>
-            </div>
-          </div>
-
-          {/* Advanced / Developer Options Toggle */}
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              onClick={() => setShowAdvancedAuth(!showAdvancedAuth)}
-              className="w-full flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-            >
-              <span>OAuth Client ID & Access Options</span>
-              {showAdvancedAuth ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-
-            {showAdvancedAuth && (
-              <div className="mt-4 space-y-4 text-xs">
-                {/* Google Client ID config */}
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                    Google OAuth Client ID
-                  </label>
-                  <input
-                    type="text"
-                    value={customClientIdInput}
-                    onChange={(e) => setCustomClientIdInput(e.target.value)}
-                    placeholder="xxxx-xxxx.apps.googleusercontent.com"
-                    className="w-full p-2.5 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Defaults to VITE_GOOGLE_CLIENT_ID or your saved Client ID.
-                  </p>
-                </div>
-
-                {/* Direct Google Access Token login option */}
-                <form onSubmit={handleDirectTokenSignIn} className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                    Or Enter Google OAuth Access Token
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={directTokenInput}
-                      onChange={(e) => setDirectTokenInput(e.target.value)}
-                      placeholder="ya29.a0Ac..."
-                      className="flex-1 p-2 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={isAuthenticating || !directTokenInput.trim()}
-                      className="px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold rounded-xl text-xs cursor-pointer"
-                    >
-                      Connect
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Useful for immediate testing without Google Cloud Console setup.
-                  </p>
-                </form>
-
-                {/* Setup Guide Link */}
-                <button
-                  type="button"
-                  onClick={() => setShowSetupGuide(!showSetupGuide)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>{showSetupGuide ? 'Hide Google Cloud Setup Guide' : 'View Google Cloud Setup Guide'}</span>
-                </button>
-
-                {showSetupGuide && (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
-                    <div className="font-bold text-slate-900 dark:text-white">Quick Google Cloud Setup:</div>
-                    <ol className="list-decimal list-inside space-y-1">
-                      <li>Go to Google Cloud Console &gt; APIs & Services</li>
-                      <li>Enable <strong>Google Drive API</strong></li>
-                      <li>Configure OAuth Consent Screen (External / Internal)</li>
-                      <li>Create Credentials &gt; OAuth 2.0 Client ID (Web Application)</li>
-                      <li>Add your app origin to <em>Authorized JavaScript origins</em></li>
-                      <li>Paste Client ID above or in <code className="font-mono">.env.example</code></li>
-                    </ol>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Footer */}
-        <p className="text-center text-[11px] text-slate-400 dark:text-slate-500 mt-6">
+        <p className="text-center text-[11px] text-slate-400 dark:text-slate-500">
           BOOKMARKS &bull; Save. Organize. Find. &bull; Stored exclusively in Google Drive
         </p>
       </main>

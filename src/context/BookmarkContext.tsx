@@ -309,7 +309,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
 
         if (driveData.isNew) {
-          addToast('Created "bookmarks" folder & bookmarks.json in your Google Drive!', 'info');
+          addToast('Created "Placement Tracker" folder & placement-tracker.json in your Google Drive!', 'info');
         } else {
           addToast(`Loaded ${driveData.dataset.bookmarks.length} bookmarks from Google Drive`, 'success');
         }
@@ -338,15 +338,18 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsAuthenticating(true);
     setLoginError(null);
     try {
-      const clientId = customClientId || getGoogleClientId();
+      const clientId = (customClientId && customClientId.trim()) ? customClientId.trim() : getGoogleClientId();
+      console.log('[Google Auth] Starting login flow with Client ID:', clientId);
       const authResult = await requestGoogleSignIn(clientId);
       setUser(authResult.user);
       setToken(authResult.token);
       await loadDataFromDrive(authResult.token);
       return true;
     } catch (err: any) {
-      setLoginError(err.message || 'Google sign-in failed.');
-      addToast(err.message || 'Google sign-in failed.', 'error');
+      console.error('[Google Auth] Sign-in failed with error:', err);
+      const msg = err?.message || 'Google sign-in failed.';
+      setLoginError(msg);
+      addToast(msg, 'error');
       return false;
     } finally {
       setIsAuthenticating(false);
@@ -915,11 +918,11 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(dataset, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', 'bookmarks.json');
+    downloadAnchor.setAttribute('download', 'placement-tracker.json');
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
-    addToast('Exported bookmarks.json', 'success');
+    addToast('Exported placement-tracker.json', 'success');
   };
 
   // Filter & Search Logic

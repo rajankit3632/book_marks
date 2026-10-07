@@ -69,7 +69,7 @@ export const BookmarkNotesModal: React.FC<BookmarkNotesModalProps> = ({
 
         <div className="my-3">
           <label htmlFor="notes-textarea" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Notes & Comments (saved to bookmarks.json in Google Drive)
+            Notes & Comments (saved to Google Drive)
           </label>
           <textarea
             id="notes-textarea"

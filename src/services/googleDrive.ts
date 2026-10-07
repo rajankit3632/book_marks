@@ -1,7 +1,9 @@
 import { BookmarkDataset, Bookmark } from '../types/bookmark';
 
-const PRIMARY_FOLDER_NAME = 'bookmarks';
-const FILE_NAME = 'bookmarks.json';
+const PRIMARY_FOLDER_NAME = 'Placement Tracker';
+const FILE_NAME = 'placement-tracker.json';
+const LEGACY_FOLDER_NAME = 'Bookmarks';
+const LEGACY_FILE_NAME = 'bookmarks.json';
 
 export interface DriveFileInfo {
   id: string;
@@ -62,11 +64,11 @@ export function validateBookmarkDataset(data: any): BookmarkDataset {
 }
 
 /**
- * Finds the "bookmarks" folder in My Drive (supports lowercase or capitalized)
+ * Finds the "Placement Tracker" folder in My Drive
  */
 export async function findBookmarksFolder(token: string): Promise<string | null> {
   const query = encodeURIComponent(
-    `(name = 'bookmarks' or name = 'Bookmarks') and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+    `(name = '${PRIMARY_FOLDER_NAME}' or name = '${LEGACY_FOLDER_NAME}' or name = 'bookmarks') and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
   );
   const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&pageSize=10`;
 
@@ -82,7 +84,7 @@ export async function findBookmarksFolder(token: string): Promise<string | null>
 
   const data = await response.json();
   if (data.files && data.files.length > 0) {
-    // Prefer exact match for 'bookmarks' if multiple exist
+    // Prefer exact match for 'Placement Tracker' if multiple exist
     const exact = data.files.find((f: any) => f.name === PRIMARY_FOLDER_NAME);
     return exact ? exact.id : data.files[0].id;
   }
@@ -90,7 +92,7 @@ export async function findBookmarksFolder(token: string): Promise<string | null>
 }
 
 /**
- * Creates the "bookmarks" folder in My Drive
+ * Creates the "Placement Tracker" folder in My Drive
  */
 export async function createBookmarksFolder(token: string): Promise<string> {
   const metadata = {
@@ -109,7 +111,7 @@ export async function createBookmarksFolder(token: string): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to create bookmarks folder in Google Drive (${response.status})`);
+    throw new Error(`Failed to create Placement Tracker folder in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
@@ -117,11 +119,11 @@ export async function createBookmarksFolder(token: string): Promise<string> {
 }
 
 /**
- * Finds the "bookmarks.json" file inside the specified folder
+ * Finds the "placement-tracker.json" file inside the specified folder
  */
 export async function findBookmarksFile(folderId: string, token: string): Promise<DriveFileInfo | null> {
   const query = encodeURIComponent(
-    `name = '${FILE_NAME}' and '${folderId}' in parents and trashed = false`
+    `(name = '${FILE_NAME}' or name = '${LEGACY_FILE_NAME}') and '${folderId}' in parents and trashed = false`
   );
   const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime,size)&pageSize=10`;
 
@@ -130,12 +132,14 @@ export async function findBookmarksFile(folderId: string, token: string): Promis
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to check for bookmarks.json in Google Drive (${response.status})`);
+    throw new Error(`Failed to check for placement-tracker.json in Google Drive (${response.status})`);
   }
 
   const data = await response.json();
   if (data.files && data.files.length > 0) {
-    const file = data.files[0];
+    // Prefer exact match for placement-tracker.json
+    const exact = data.files.find((f: any) => f.name === FILE_NAME);
+    const file = exact || data.files[0];
     return {
       id: file.id,
       name: file.name,

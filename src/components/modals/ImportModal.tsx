@@ -179,7 +179,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
           >
             <FileCode className="w-8 h-8 mx-auto text-blue-500 mb-2" />
             <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-              Click to upload bookmarks.json
+              Click to upload placement-tracker.json or JSON backup
             </div>
             <p className="text-xs text-slate-400 mt-1">
               Supports standard JSON bookmark exports

@@ -37,15 +37,49 @@ export const REQUIRED_SCOPES = [
 ].join(' ');
 
 /**
- * Polls for Google Identity Services script availability
+ * Normalizes and cleans Client ID strings
  */
-async function waitForGis(timeoutMs = 4000): Promise<boolean> {
-  const start = Date.now();
-  while (!window.google?.accounts?.oauth2) {
-    if (Date.now() - start > timeoutMs) return false;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return true;
+export function cleanClientId(id: unknown): string {
+  if (!id || typeof id !== 'string') return '';
+  return id.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+/**
+ * Checks whether the Google Identity Services client is available
+ */
+export function isGisLoaded(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.google?.accounts?.oauth2);
+}
+
+/**
+ * Ensures Google Identity Services client library is fully loaded in the browser
+ */
+export function ensureGisLoaded(timeoutMs = 6000): Promise<boolean> {
+  if (isGisLoaded()) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    let script = document.querySelector<HTMLScriptElement>(
+      'script[src*="accounts.google.com/gsi/client"]'
+    );
+    if (!script) {
+      script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+
+    const start = Date.now();
+    const interval = setInterval(() => {
+      if (isGisLoaded()) {
+        clearInterval(interval);
+        resolve(true);
+      } else if (Date.now() - start > timeoutMs) {
+        clearInterval(interval);
+        resolve(false);
+      }
+    }, 100);
+  });
 }
 
 const TOKEN_STORAGE_KEY = 'bookmarks_oauth_access_token';
@@ -80,17 +114,47 @@ try {
 }
 
 /**
- * Gets configured Google Client ID from environment or user setting
+ * Gets configured Google Client ID.
+ * Priority:
+ * 1. User-customized Client ID from localStorage (if explicitly set by user in UI)
+ * 2. Environment variable VITE_GOOGLE_CLIENT_ID
  */
 export function getGoogleClientId(): string {
-  const envClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-  if (envClientId && typeof envClientId === 'string' && envClientId.trim() !== '') {
-    return envClientId.trim();
-  }
   try {
-    return localStorage.getItem(CLIENT_ID_STORAGE_KEY) || '';
+    const custom = cleanClientId(localStorage.getItem(CLIENT_ID_STORAGE_KEY) || '');
+    if (custom) return custom;
   } catch {
-    return '';
+    // localStorage not available
+  }
+  return cleanClientId(import.meta.env.VITE_GOOGLE_CLIENT_ID);
+}
+
+/**
+ * Returns the default Client ID configured in environment variables
+ */
+export function getEnvClientId(): string {
+  return cleanClientId(import.meta.env.VITE_GOOGLE_CLIENT_ID);
+}
+
+/**
+ * Returns whether a custom Client ID is currently overriding the environment default
+ */
+export function hasCustomClientId(): boolean {
+  try {
+    return Boolean(cleanClientId(localStorage.getItem(CLIENT_ID_STORAGE_KEY) || ''));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clears custom Client ID override, reverting to environment default
+ */
+export function clearCustomClientId(): void {
+  try {
+    localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
+  } catch {
+    // Ignore
   }
 }
 
@@ -98,9 +162,10 @@ export function getGoogleClientId(): string {
  * Saves a user-provided Google Client ID
  */
 export function setCustomClientId(clientId: string): void {
+  const cleaned = cleanClientId(clientId);
   try {
-    if (clientId.trim()) {
-      localStorage.setItem(CLIENT_ID_STORAGE_KEY, clientId.trim());
+    if (cleaned) {
+      localStorage.setItem(CLIENT_ID_STORAGE_KEY, cleaned);
     } else {
       localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
     }
@@ -137,7 +202,9 @@ export async function fetchGoogleUserProfile(token: string): Promise<GoogleUser>
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch user profile: ${response.status} ${response.statusText}`);
+    const errorBody = await response.text().catch(() => '');
+    console.error('[Google UserInfo Error]:', response.status, errorBody);
+    throw new Error(`Failed to fetch user profile (${response.status}): ${response.statusText}`);
   }
 
   const data = await response.json();
@@ -200,52 +267,89 @@ export function logoutGoogle(): void {
 /**
  * Initiates Google OAuth popup using Google Identity Services (GIS)
  */
-export async function requestGoogleSignIn(clientId: string): Promise<{ token: string; user: GoogleUser }> {
-  const isLoaded = await waitForGis();
-  if (!isLoaded || !window.google?.accounts?.oauth2) {
-    throw new Error(
-      'Google Identity Services client is not loaded yet. Please check your internet connection and refresh.'
-    );
+export async function requestGoogleSignIn(rawClientId: string): Promise<{ token: string; user: GoogleUser }> {
+  const clientId = cleanClientId(rawClientId);
+
+  if (!clientId) {
+    const errorMsg =
+      'Google Client ID is missing. Please configure VITE_GOOGLE_CLIENT_ID or enter your OAuth Client ID.';
+    console.error('[Google OAuth Error]:', errorMsg);
+    throw new Error(errorMsg);
   }
 
-  if (!clientId || !clientId.trim()) {
-    throw new Error(
-      'Google Client ID is missing. Please configure VITE_GOOGLE_CLIENT_ID or enter your OAuth Client ID.'
-    );
+  // Ensure GIS library is available
+  if (!isGisLoaded()) {
+    const loaded = await ensureGisLoaded(5000);
+    if (!loaded || !window.google?.accounts?.oauth2) {
+      const errorMsg =
+        'Google Identity Services client is not loaded yet. Please check your internet connection or disable browser extensions blocking accounts.google.com.';
+      console.error('[Google OAuth Error]:', errorMsg);
+      throw new Error(errorMsg);
+    }
   }
+
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  console.log('[Google OAuth] Initializing Token Client');
+  console.log('[Google OAuth] Origin making request:', currentOrigin);
+  console.log('[Google OAuth] Client ID in use:', clientId);
+  console.log('[Google OAuth] Requested Scopes:', REQUIRED_SCOPES);
 
   return new Promise((resolve, reject) => {
     try {
       const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
-        client_id: clientId.trim(),
+        client_id: clientId,
         scope: REQUIRED_SCOPES,
-        callback: async (resp) => {
+        callback: async (resp: any) => {
+          console.log('[Google OAuth] Token callback received:', resp);
+
           if (resp.error) {
-            reject(new Error(resp.error_description || resp.error || 'Google Sign-In failed'));
+            console.error('[Google OAuth] Callback Error:', resp);
+            let message = resp.error_description || resp.error || 'Google authorization failed.';
+            if (resp.error === 'access_denied') {
+              message = 'Access was denied. Please approve Google Drive permissions to use Bookmarks.';
+            } else if (resp.error === 'idpiframe_initialization_failed') {
+              message = `Google authorization initialization failed. Verify that "${currentOrigin}" is listed under "Authorized JavaScript origins" in Google Cloud Console.`;
+            }
+            reject(new Error(message));
             return;
           }
 
           if (!resp.access_token) {
+            console.error('[Google OAuth] No access token received:', resp);
             reject(new Error('No access token received from Google'));
             return;
           }
 
           try {
             const user = await fetchGoogleUserProfile(resp.access_token);
-            const expiresIn = resp.expires_in || 3600;
+            const expiresIn = Number(resp.expires_in) || 3600;
             storeAuthSession(resp.access_token, user, expiresIn);
+            console.log('[Google OAuth] Successfully authenticated:', user.email);
             resolve({ token: resp.access_token, user });
           } catch (err: any) {
+            console.error('[Google OAuth] Profile fetch failure:', err);
             reject(new Error(err.message || 'Failed to fetch user profile with received token'));
           }
         },
-        error_callback: (err) => {
-          reject(new Error(err?.message || 'Google Sign-In was cancelled or failed'));
+        error_callback: (err: any) => {
+          console.error('[Google OAuth] error_callback triggered:', err);
+          let message = 'Google Sign-In failed.';
+          if (err?.type === 'popup_closed') {
+            message = `Google sign-in popup was closed before completing authorization. If you saw "Error 401: invalid_client / no registered origin" in the popup, check that "${currentOrigin}" is added under Authorized JavaScript origins in Google Cloud Console.`;
+          } else if (err?.type === 'popup_failed_to_open') {
+            message = `Google sign-in popup was blocked by your browser. Please allow popups for ${currentOrigin} and try again.`;
+          } else if (err?.message) {
+            message = err.message;
+          } else if (typeof err === 'string') {
+            message = err;
+          }
+          reject(new Error(message));
         },
       });
 
       tokenClient.requestAccessToken({ prompt: 'select_account' });
     } catch (err: any) {
+      console.error('[Google OAuth] Exception invoking initTokenClient:', err);
       reject(new Error(err?.message || 'Failed to initialize Google token client'));
     }
   });
