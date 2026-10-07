@@ -34,6 +34,7 @@ export interface DriveSyncState {
   lastSyncedAt: string | null;
   fileId: string | null;
   folderId: string | null;
+  folderName: string | null;
   etag: string | null;
   remoteModifiedTime: string | null;
   errorMessage: string | null;

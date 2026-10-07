@@ -15,11 +15,11 @@ Unlike traditional bookmark managers that store your private browsing bookmarks 
 ### File Tree in Google Drive
 ```
 My Drive
-└── bookmarks/
+└── Bookmarks
     └── bookmark.json
 ```
 
-- When you sign in for the first time, Bookmarks creates a dedicated folder called **bookmarks** in the root of your Google Drive.
+- When you sign in for the first time, Bookmarks creates a dedicated folder called **Bookmarks** in the root of your Google Drive.
 - Inside that folder, it initializes and manages **`bookmark.json`**.
 - Every bookmark addition, edit, deletion, category reassignment, tag change, and note update is safely synchronized to `bookmark.json`.
 - Zero proprietary databases or external services. 100% private to your Google account.

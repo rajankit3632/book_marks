@@ -63,7 +63,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400">Google Drive Location</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">My Drive/bookmarks/bookmark.json</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">My Drive/{syncState.folderName || 'Bookmarks'}/bookmark.json</span>
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400">Last Synced</span>

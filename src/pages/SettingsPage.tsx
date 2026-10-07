@@ -36,9 +36,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     logout,
     syncState,
     manualSync,
+    renameStorageFolder,
     bookmarks,
     dataset,
   } = useBookmarks();
+
+  const [isEditingFolder, setIsEditingFolder] = React.useState(false);
+  const [folderNameInput, setFolderNameInput] = React.useState('');
+  const [isRenaming, setIsRenaming] = React.useState(false);
+
+  const handleFolderRename = async () => {
+    if (!folderNameInput.trim()) return;
+    setIsRenaming(true);
+    await renameStorageFolder(folderNameInput.trim());
+    setIsRenaming(false);
+    setIsEditingFolder(false);
+  };
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -172,6 +185,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           Your bookmark dataset is permanently stored in your personal Google Drive in JSON format.
         </p>
 
+        {/* Folder rename banner if currently not "Bookmarks" */}
+        {syncState.folderName && syncState.folderName !== 'Bookmarks' && (
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+            <div>
+              <span className="font-bold">Google Drive Folder Notice:</span> Your storage folder is currently named{' '}
+              <code className="font-mono font-bold bg-amber-100 dark:bg-amber-900/60 px-1.5 py-0.5 rounded">
+                "{syncState.folderName}"
+              </code>
+              . Click to rename the existing folder to canonical <code className="font-mono font-bold">"Bookmarks"</code>.
+            </div>
+            <button
+              onClick={() => renameStorageFolder('Bookmarks')}
+              disabled={syncState.status === 'syncing'}
+              className="shrink-0 px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+            >
+              Rename to "Bookmarks"
+            </button>
+          </div>
+        )}
+
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Storage Provider:</span>
@@ -180,8 +213,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Target Path:</span>
             <span className="font-mono text-slate-800 dark:text-slate-200">
-              My Drive/bookmarks/bookmark.json
+              My Drive/{syncState.folderName || 'Bookmarks'}/bookmark.json
             </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500">Drive Folder:</span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                {syncState.folderName || 'Bookmarks'}
+              </span>
+              {!isEditingFolder ? (
+                <button
+                  onClick={() => {
+                    setFolderNameInput(syncState.folderName || 'Bookmarks');
+                    setIsEditingFolder(true);
+                  }}
+                  className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Rename
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={folderNameInput}
+                    onChange={(e) => setFolderNameInput(e.target.value)}
+                    placeholder="Bookmarks"
+                    className="px-2 py-0.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-white"
+                  />
+                  <button
+                    onClick={handleFolderRename}
+                    disabled={isRenaming}
+                    className="px-2 py-0.5 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 cursor-pointer disabled:opacity-50"
+                  >
+                    {isRenaming ? 'Saving...' : 'Save'}
+                  </button>
+                  <button
+                    onClick={() => setIsEditingFolder(false)}
+                    className="px-1.5 py-0.5 text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-500">Drive Folder ID:</span>

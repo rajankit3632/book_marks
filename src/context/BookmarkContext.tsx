@@ -30,6 +30,9 @@ import {
   initializeDriveBookmarks,
   updateBookmarksFile,
   readBookmarksFile,
+  renameDriveFolder,
+  getDriveFolderMetadata,
+  mergeDatasets,
 } from '../services/googleDrive';
 import { normalizeUrl, getFaviconUrl } from '../utils/urlHelper';
 
@@ -46,6 +49,7 @@ interface BookmarkContextType {
   // Sync
   syncState: DriveSyncState;
   manualSync: () => Promise<void>;
+  renameStorageFolder: (newName: string) => Promise<boolean>;
   resolveConflict: (strategy: 'local' | 'remote' | 'merge') => Promise<void>;
 
   // Data
@@ -131,16 +135,17 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Sync state
-  const [syncState, setSyncState] = useState<DriveSyncState>({
+  const [syncState, setSyncState] = useState<DriveSyncState>(() => ({
     status: 'idle',
     lastSyncedAt: null,
-    fileId: null,
-    folderId: null,
+    fileId: localStorage.getItem('bookmarks_drive_file_id') || null,
+    folderId: localStorage.getItem('bookmarks_drive_folder_id') || null,
+    folderName: localStorage.getItem('bookmarks_drive_folder_name') || null,
     etag: null,
     remoteModifiedTime: null,
     errorMessage: null,
     conflictData: null,
-  });
+  }));
 
   // Dataset
   const [dataset, setDataset] = useState<BookmarkDataset>({
@@ -296,22 +301,68 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setSyncState((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
       try {
         const driveData = await initializeDriveBookmarks(authToken);
-        setDataset(driveData.dataset);
+
+        // Store and reuse folder ID, folder name, and file ID (Requirement 10)
+        localStorage.setItem('bookmarks_drive_folder_id', driveData.folderId);
+        localStorage.setItem('bookmarks_drive_folder_name', driveData.folderName);
+        localStorage.setItem('bookmarks_drive_file_id', driveData.fileId);
+
+        let finalDataset = driveData.dataset;
+        let needsDriveUpdate = false;
+
+        // Requirement 13: If local data has 1 bookmark and Google Drive has 0 bookmarks,
+        // do NOT automatically overwrite the local data with the empty Drive version.
+        // Use "Merge Datasets" behavior to preserve local bookmarks and remote bookmarks.
+        setDataset((prevLocal) => {
+          if (prevLocal.bookmarks.length > 0 && driveData.dataset.bookmarks.length === 0) {
+            // Local has bookmarks, Drive is empty -> Preserve local and upload to Drive
+            finalDataset = {
+              ...prevLocal,
+              updatedAt: new Date().toISOString(),
+            };
+            needsDriveUpdate = true;
+            return finalDataset;
+          } else if (prevLocal.bookmarks.length > 0 && driveData.dataset.bookmarks.length > 0) {
+            // Both have bookmarks -> Merge
+            finalDataset = mergeDatasets(prevLocal, driveData.dataset);
+            if (finalDataset.bookmarks.length !== driveData.dataset.bookmarks.length) {
+              needsDriveUpdate = true;
+            }
+            return finalDataset;
+          }
+          finalDataset = driveData.dataset;
+          return driveData.dataset;
+        });
+
+        let activeEtag = driveData.etag;
+        let activeModifiedTime = driveData.modifiedTime;
+
+        if (needsDriveUpdate) {
+          try {
+            const upRes = await updateBookmarksFile(driveData.fileId, finalDataset, authToken, null);
+            activeEtag = upRes.etag;
+            activeModifiedTime = upRes.modifiedTime;
+          } catch (syncErr) {
+            console.warn('Failed to upload merged local data to Google Drive:', syncErr);
+          }
+        }
+
         setSyncState({
           status: 'synced',
           lastSyncedAt: new Date().toISOString(),
           fileId: driveData.fileId,
           folderId: driveData.folderId,
-          etag: driveData.etag,
-          remoteModifiedTime: driveData.modifiedTime,
+          folderName: driveData.folderName,
+          etag: activeEtag,
+          remoteModifiedTime: activeModifiedTime,
           errorMessage: null,
           conflictData: null,
         });
 
         if (driveData.isNew) {
-          addToast('Created "bookmarks" folder & bookmark.json in your Google Drive!', 'info');
+          addToast(`Created "${driveData.folderName}" folder & bookmark.json in your Google Drive!`, 'info');
         } else {
-          addToast(`Loaded ${driveData.dataset.bookmarks.length} bookmarks from Google Drive`, 'success');
+          addToast(`Loaded ${finalDataset.bookmarks.length} bookmarks from Google Drive`, 'success');
         }
       } catch (err: any) {
         console.error('Failed to initialize Drive data:', err);
@@ -380,11 +431,15 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setToken(null);
     setDataset({ version: 1, updatedAt: new Date().toISOString(), bookmarks: [] });
     setSelectedIds([]);
+    localStorage.removeItem('bookmarks_drive_folder_id');
+    localStorage.removeItem('bookmarks_drive_file_id');
+    localStorage.removeItem('bookmarks_drive_folder_name');
     setSyncState({
       status: 'idle',
       lastSyncedAt: null,
       fileId: null,
       folderId: null,
+      folderName: null,
       etag: null,
       remoteModifiedTime: null,
       errorMessage: null,
@@ -398,19 +453,64 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!token || !syncState.fileId) return;
     setSyncState((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
     try {
+      // Refresh folder metadata from Google Drive to reflect any changes on Drive
+      let currentFolderName = syncState.folderName;
+      if (syncState.folderId) {
+        const folderMeta = await getDriveFolderMetadata(syncState.folderId, token);
+        if (folderMeta) {
+          currentFolderName = folderMeta.name;
+          localStorage.setItem('bookmarks_drive_folder_name', folderMeta.name);
+        }
+      }
+
       const { dataset: remoteDataset, etag, modifiedTime } = await readBookmarksFile(
         syncState.fileId,
         token
       );
-      setDataset(remoteDataset);
-      setSyncState((prev) => ({
-        ...prev,
-        status: 'synced',
-        lastSyncedAt: new Date().toISOString(),
-        etag,
-        remoteModifiedTime: modifiedTime,
-        conflictData: null,
-      }));
+
+      let finalDataset = remoteDataset;
+      let needsUpload = false;
+
+      // Safe conflict / merge:
+      if (dataset.bookmarks.length > 0 && remoteDataset.bookmarks.length === 0) {
+        // Local has bookmarks, Drive is empty -> Preserve local and upload
+        finalDataset = {
+          ...dataset,
+          updatedAt: new Date().toISOString(),
+        };
+        needsUpload = true;
+      } else if (dataset.bookmarks.length > 0 && remoteDataset.bookmarks.length > 0) {
+        finalDataset = mergeDatasets(dataset, remoteDataset);
+        if (finalDataset.bookmarks.length !== remoteDataset.bookmarks.length) {
+          needsUpload = true;
+        }
+      }
+
+      setDataset(finalDataset);
+
+      if (needsUpload) {
+        const upRes = await updateBookmarksFile(syncState.fileId, finalDataset, token, null);
+        setSyncState((prev) => ({
+          ...prev,
+          status: 'synced',
+          lastSyncedAt: new Date().toISOString(),
+          folderName: currentFolderName,
+          etag: upRes.etag,
+          remoteModifiedTime: upRes.modifiedTime,
+          conflictData: null,
+        }));
+      } else {
+        setSyncState((prev) => ({
+          ...prev,
+          status: 'synced',
+          lastSyncedAt: new Date().toISOString(),
+          folderName: currentFolderName,
+          etag,
+          remoteModifiedTime: modifiedTime,
+          conflictData: null,
+        }));
+      }
+
       addToast('Bookmarks synced successfully from Google Drive', 'success');
     } catch (err: any) {
       setSyncState((prev) => ({
@@ -419,6 +519,50 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         errorMessage: err.message || 'Unable to sync with Google Drive',
       }));
       addToast('Failed to sync with Google Drive', 'error');
+    }
+  };
+
+  // Renames existing folder by its FOLDER ID via drive.files.update (PATCH)
+  const renameStorageFolder = async (newName: string): Promise<boolean> => {
+    if (!token || !syncState.folderId) {
+      addToast('Not connected to Google Drive', 'error');
+      return false;
+    }
+
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      addToast('Folder name cannot be empty', 'error');
+      return false;
+    }
+
+    try {
+      setSyncState((prev) => ({ ...prev, status: 'syncing' }));
+      // 1. Rename existing folder by its FOLDER ID via Google Drive API (files.update)
+      const renamed = await renameDriveFolder(syncState.folderId, trimmed, token);
+
+      // 2. Refresh/reload actual Google Drive folder metadata to verify
+      const refreshedMeta = await getDriveFolderMetadata(renamed.id, token);
+      const actualName = refreshedMeta ? refreshedMeta.name : renamed.name;
+
+      // 3. Update syncState and localStorage
+      localStorage.setItem('bookmarks_drive_folder_name', actualName);
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'synced',
+        folderName: actualName,
+      }));
+
+      addToast(`Renamed Google Drive folder to "${actualName}"`, 'success');
+      return true;
+    } catch (err: any) {
+      console.error('Failed to rename Google Drive folder:', err);
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage: err.message || 'Failed to rename Google Drive folder',
+      }));
+      addToast(err.message || 'Failed to rename Google Drive folder', 'error');
+      return false;
     }
   };
 
@@ -436,26 +580,8 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatedAt: new Date().toISOString(),
       };
     } else {
-      // Merge: unite bookmarks by ID, prefer newer updatedAt
-      const map = new Map<string, Bookmark>();
-      syncState.conflictData.bookmarks.forEach((b) => map.set(b.id, b));
-      dataset.bookmarks.forEach((localB) => {
-        const remoteB = map.get(localB.id);
-        if (!remoteB) {
-          map.set(localB.id, localB);
-        } else {
-          // Keep newer
-          if (new Date(localB.updatedAt) >= new Date(remoteB.updatedAt)) {
-            map.set(localB.id, localB);
-          }
-        }
-      });
-
-      targetDataset = {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        bookmarks: Array.from(map.values()),
-      };
+      // Merge: unite bookmarks by ID using mergeDatasets
+      targetDataset = mergeDatasets(dataset, syncState.conflictData);
     }
 
     setDataset(targetDataset);
@@ -1021,6 +1147,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         logout,
         syncState,
         manualSync,
+        renameStorageFolder,
         resolveConflict,
         dataset,
         bookmarks: dataset.bookmarks,
