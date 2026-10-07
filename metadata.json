@@ -1,0 +1,6 @@
+{
+  "name": "Bookmarks",
+  "description": "Save. Organize. Find. A modern, production-ready personal bookmark manager powered by Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
