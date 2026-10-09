@@ -411,22 +411,71 @@ export function hasRemoteVersionChanged(
 }
 
 /**
+ * Safely parses Google Drive API error responses to extract Google's actual error message.
+ */
+export async function parseDriveApiError(
+  response: Response,
+  defaultMessage: string
+): Promise<string> {
+  let errorDetail = '';
+  try {
+    const errorJson = await response.json();
+    if (errorJson?.error?.message) {
+      errorDetail = errorJson.error.message;
+    }
+  } catch {
+    // Response body not JSON
+  }
+
+  if (response.status === 401) {
+    return 'Google session expired or token revoked. Please sign in again.';
+  }
+  if (response.status === 403) {
+    if (errorDetail.toLowerCase().includes('quota') || errorDetail.toLowerCase().includes('rate')) {
+      return 'Google Drive storage quota exceeded or API rate limit reached.';
+    }
+    return errorDetail || 'Google Drive permission denied. Please grant Drive file access.';
+  }
+  if (response.status === 404) {
+    return errorDetail || 'Requested file or folder was not found on Google Drive.';
+  }
+  if (response.status === 400) {
+    return errorDetail
+      ? `Invalid Google Drive request: ${errorDetail}`
+      : 'Invalid Google Drive request (400).';
+  }
+
+  return errorDetail
+    ? `${defaultMessage}: ${errorDetail}`
+    : `${defaultMessage} (${response.status})`;
+}
+
+/**
  * Fetches full metadata for a file in Google Drive.
+ * Request only valid fields supported by Drive API v3 (etag is not a field in v3).
  */
 export async function getDriveFileMetadata(
   fileId: string,
   token: string
 ): Promise<DriveFileInfo> {
-  const url = `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,modifiedTime,version,headRevisionId,etag,size,md5Checksum`;
+  if (!fileId || typeof fileId !== 'string' || !fileId.trim()) {
+    throw new Error('Invalid file ID provided for Google Drive metadata request.');
+  }
+  const cleanId = fileId.trim();
+  const url = `https://www.googleapis.com/drive/v3/files/${cleanId}?fields=id,name,modifiedTime,version,headRevisionId,size,md5Checksum,trashed`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
-    if (res.status === 401) throw new Error('Session expired. Please sign in again.');
-    if (res.status === 404) throw new Error(`${FILE_NAME} file was not found in Google Drive`);
-    throw new Error(`Failed to fetch file metadata (${res.status})`);
+    const errorMsg = await parseDriveApiError(res, 'Failed to fetch file metadata');
+    throw new Error(errorMsg);
   }
-  return await res.json();
+  const data = await res.json();
+  const etag = res.headers.get('ETag') || data.modifiedTime;
+  return {
+    ...data,
+    etag,
+  };
 }
 
 /**
@@ -613,32 +662,38 @@ export async function readBookmarksFile(
   version?: string | number;
   headRevisionId?: string;
 }> {
-  // First fetch metadata to get modifiedTime, version, headRevisionId and ETag
+  if (!fileId || typeof fileId !== 'string' || !fileId.trim()) {
+    throw new Error('Invalid file ID provided to read bookmarks file.');
+  }
+  const cleanId = fileId.trim();
+
+  // First fetch metadata to get modifiedTime, version, and headRevisionId
   const metaRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,modifiedTime,version,headRevisionId,etag`,
+    `https://www.googleapis.com/drive/v3/files/${cleanId}?fields=id,name,modifiedTime,version,headRevisionId,size`,
     {
       headers: { Authorization: `Bearer ${token}` },
     }
   );
 
   if (!metaRes.ok) {
-    if (metaRes.status === 404) throw new Error(`${FILE_NAME} file was not found in Google Drive`);
-    throw new Error(`Failed to fetch file metadata (${metaRes.status})`);
+    const errorMsg = await parseDriveApiError(metaRes, 'Failed to fetch file metadata');
+    throw new Error(errorMsg);
   }
 
   const metaData = await metaRes.json();
   const modifiedTime = metaData.modifiedTime || new Date().toISOString();
   const version = metaData.version;
   const headRevisionId = metaData.headRevisionId;
-  const etag = metaRes.headers.get('ETag') || metaData.etag || modifiedTime;
+  const etag = metaRes.headers.get('ETag') || modifiedTime;
 
   // Then fetch content
-  const contentRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+  const contentRes = await fetch(`https://www.googleapis.com/drive/v3/files/${cleanId}?alt=media`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 
   if (!contentRes.ok) {
-    throw new Error(`Failed to read ${FILE_NAME} content (${contentRes.status})`);
+    const errorMsg = await parseDriveApiError(contentRes, `Failed to read ${FILE_NAME} content`);
+    throw new Error(errorMsg);
   }
 
   const rawJson = await contentRes.json();
@@ -662,10 +717,14 @@ export async function createBookmarksFile(
   version?: string | number;
   headRevisionId?: string;
 }> {
+  if (!folderId || typeof folderId !== 'string' || !folderId.trim()) {
+    throw new Error('Invalid folder ID provided to create bookmarks file.');
+  }
+  const cleanFolderId = folderId.trim();
   const metadata = {
     name: FILE_NAME,
     mimeType: 'application/json',
-    parents: [folderId],
+    parents: [cleanFolderId],
     description: 'Bookmarks data repository created by Bookmarks app',
   };
 
@@ -683,7 +742,7 @@ export async function createBookmarksFile(
     closeDelimiter;
 
   const response = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,version,headRevisionId,etag',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,version,headRevisionId',
     {
       method: 'POST',
       headers: {
@@ -695,7 +754,8 @@ export async function createBookmarksFile(
   );
 
   if (!response.ok) {
-    throw new Error(`Failed to create ${FILE_NAME} in Google Drive (${response.status})`);
+    const errorMsg = await parseDriveApiError(response, `Failed to create ${FILE_NAME} in Google Drive`);
+    throw new Error(errorMsg);
   }
 
   const data = await response.json();
@@ -741,13 +801,18 @@ export async function updateBookmarksFile(
   knownVersion?: KnownRemoteVersion | string | null,
   force: boolean = false
 ): Promise<DriveUpdateResult> {
+  if (!fileId || typeof fileId !== 'string' || !fileId.trim()) {
+    throw new Error('Invalid file ID provided to update Google Drive file.');
+  }
+  const cleanId = fileId.trim();
+
   // Check if remote file was updated by another session or device
   if (knownVersion && !force) {
     try {
-      const remoteMeta = await getDriveFileMetadata(fileId, token);
+      const remoteMeta = await getDriveFileMetadata(cleanId, token);
       if (hasRemoteVersionChanged(knownVersion, remoteMeta)) {
         // Version differs on Drive. Inspect content to check for real difference.
-        const remoteContent = await readBookmarksFile(fileId, token);
+        const remoteContent = await readBookmarksFile(cleanId, token);
         if (!areDatasetsContentEqual(remoteContent.dataset, dataset)) {
           // True external modification detected!
           const error: any = new Error('Remote file conflict detected');
@@ -767,7 +832,7 @@ export async function updateBookmarksFile(
   const content = JSON.stringify(dataset, null, 2);
 
   const response = await fetch(
-    `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media&fields=id,name,modifiedTime,version,headRevisionId,etag`,
+    `https://www.googleapis.com/upload/drive/v3/files/${cleanId}?uploadType=media&fields=id,name,modifiedTime,version,headRevisionId`,
     {
       method: 'PATCH',
       headers: {
@@ -779,9 +844,8 @@ export async function updateBookmarksFile(
   );
 
   if (!response.ok) {
-    if (response.status === 401) throw new Error('Session expired. Please sign in again.');
-    if (response.status === 403) throw new Error('Permission denied updating Google Drive file.');
-    throw new Error(`Failed to update ${FILE_NAME} in Google Drive (${response.status})`);
+    const errorMsg = await parseDriveApiError(response, `Failed to update ${FILE_NAME} in Google Drive`);
+    throw new Error(errorMsg);
   }
 
   const data = await response.json();
@@ -793,7 +857,7 @@ export async function updateBookmarksFile(
   // Confirm server metadata if upload response lacked full fields
   if (!modifiedTime || version == null) {
     try {
-      const confirmed = await getDriveFileMetadata(fileId, token);
+      const confirmed = await getDriveFileMetadata(cleanId, token);
       modifiedTime = confirmed.modifiedTime || modifiedTime;
       version = confirmed.version != null ? confirmed.version : version;
       headRevisionId = confirmed.headRevisionId || headRevisionId;

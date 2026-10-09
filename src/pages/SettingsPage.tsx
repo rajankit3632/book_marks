@@ -317,6 +317,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         ) : (
           <>
+            {/* Error or Reconnect Alert Banner */}
+            {syncState.status === 'error' && (
+              <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-900 dark:text-rose-200">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold">Google Drive Sync Issue:</span>{' '}
+                    <span>{syncState.errorMessage || 'Failed to connect to Google Drive.'}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={manualSync}
+                    className="px-3 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors cursor-pointer shadow-xs"
+                  >
+                    Retry Sync
+                  </button>
+                  {syncState.errorMessage?.toLowerCase().includes('expired') && (
+                    <button
+                      onClick={() => loginWithGoogle()}
+                      className="px-3 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors cursor-pointer shadow-xs"
+                    >
+                      Reconnect Account
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Offline Alert Banner */}
+            {syncState.status === 'offline' && (
+              <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-800 dark:text-slate-200">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-bold">Offline:</span> You are currently working offline. All bookmarks are saved safely on your device and will sync automatically when back online.
+                </div>
+                <button
+                  onClick={manualSync}
+                  className="shrink-0 px-3 py-1.5 text-xs font-semibold bg-slate-700 hover:bg-slate-800 text-white dark:bg-slate-700 dark:hover:bg-slate-600 rounded-lg transition-colors cursor-pointer"
+                >
+                  Check Connection
+                </button>
+              </div>
+            )}
+
             {/* Folder rename banner if currently not "Bookmarks" */}
             {syncState.folderName && syncState.folderName !== 'Bookmarks' && (
               <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
@@ -393,13 +437,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Drive Folder ID:</span>
                 <span className="font-mono text-slate-700 dark:text-slate-300">
-                  {syncState.folderId || 'Connecting...'}
+                  {syncState.folderId
+                    ? syncState.folderId
+                    : syncState.status === 'syncing'
+                    ? 'Connecting...'
+                    : syncState.status === 'error'
+                    ? 'Failed to connect'
+                    : 'Not connected'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Drive File ID:</span>
                 <span className="font-mono text-slate-700 dark:text-slate-300">
-                  {syncState.fileId || 'Connecting...'}
+                  {syncState.fileId
+                    ? syncState.fileId
+                    : syncState.status === 'syncing'
+                    ? 'Connecting...'
+                    : syncState.status === 'error'
+                    ? 'Failed to connect'
+                    : 'Not connected'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
