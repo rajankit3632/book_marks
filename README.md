@@ -2,206 +2,187 @@
 
 **Save. Organize. Find.**
 
-A modern, production-ready personal bookmark manager powered directly by **Google Drive**.
+Bookmarks is a personal bookmark manager designed to help you save, organize, and revisit useful links. It uses Google Sign-In for authentication and Google Drive to store bookmark data in your own Drive.
 
-Bookmarks provides a clean, fast dashboard to save, organize, search, and access your important website links from anywhere, with zero proprietary databases and complete privacy.
+## Features
 
----
+- **Google Sign-In** — authenticate with your Google account.
+- **Google Drive storage** — keep bookmark data in your own Google Drive.
+- **Bookmark management** — add, open, edit, and delete saved links, depending on the features enabled in the application.
+- **Organization** — keep useful links organized for easier retrieval.
+- **Search** — find saved bookmarks quickly, if enabled in the current build.
+- **Dark and light themes** — switch the interface theme and remember the preference locally, if enabled in the current build.
+- **Responsive interface** — use the application on desktop, tablet, or mobile.
 
-## Architecture: Data Storage in Google Drive
+> Feature availability depends on the current implementation in the repository. Update this list if a feature has not yet been implemented.
 
-Unlike traditional bookmark managers that store your private browsing bookmarks on third-party databases, **Bookmarks uses your personal Google Drive as the permanent and single source of truth**.
+## Storage
 
-### File Tree in Google Drive
-```
-My Drive
-└── Bookmarks
+The application is intended to use this Google Drive location:
+
+```text
+My Drive/
+└── bookmarks/
     └── bookmark.json
 ```
 
-- When you sign in for the first time, Bookmarks creates a dedicated folder called **Bookmarks** in the root of your Google Drive.
-- Inside that folder, it initializes and manages **`bookmark.json`**.
-- Every bookmark addition, edit, deletion, category reassignment, tag change, and note update is safely synchronized to `bookmark.json`.
-- Zero proprietary databases or external services. 100% private to your Google account.
+Google Drive is the source of truth for bookmark data for signed-in users. The application should request only the Google permissions it needs.
 
----
-
-## Key Features
-
-1. **Direct Google OAuth 2.0**:
-   - Client-side authentication using the Google Identity Services (GIS) client.
-   - Requests least-privilege Google Drive file access (`drive.file` scope) to manage only the files created by the application.
-   - Never exposes client secrets in frontend code.
-
-2. **Bookmark Management**:
-   - **Add & Edit Bookmarks**: URL validation, automatic title suggestion from URL or domain name, category selection with inline category creation, customizable tag chips, and personal notes.
-   - **Duplicate Detection**: Normalizes URLs and immediately alerts you if an existing bookmark already matches, providing options to view the existing bookmark or save anyway.
-   - **Favorites & Pinned**: Star your favorite links and pin priority links to keep them front-and-center.
-   - **Personal Notes**: Store markdown or text notes alongside bookmarks (useful for interview preparation, research, or snippets).
-   - **Related Bookmarks**: View related bookmarks based on shared categories and tags.
-   - **Safe Deletion**: Accessible modal confirmation dialogs prevent accidental data loss.
-
-3. **Organization**:
-   - **Categories**: Full categorization support with built-in categories (Development, Education, AI, Design, Tools, etc.) and custom category creation, renaming, and safe deletion with bookmark reassignment.
-   - **Tags**: Multi-tag support with instant tag filtering and tag cloud statistics.
-   - **Bulk Actions**: Select multiple bookmarks to delete, favorite/unfavorite, pin/unpin, move categories, or batch-add tags.
-
-4. **Search, Filter & Sort**:
-   - **Global Search**: Instant search across titles, URLs, descriptions, categories, tags, and notes with the `Cmd/Ctrl + K` shortcut.
-   - **Multi-Filter**: Combine category, tag, favorites, and pinned filters with active filter chips and a "Clear filters" button.
-   - **Sorting**: Sort by Recently Added, Oldest Added, Recently Updated, Alphabetical (A-Z, Z-A), and Recently Opened.
-
-5. **Display & Views**:
-   - **Grid & List Modes**: Switch effortlessly between a rich card grid and compact list rows.
-   - **Favicons**: Automatic website favicon resolution with clean fallback icons.
-   - **Statistics Dashboard**: Real-time calculated metrics: total bookmarks, favorites, pinned, category distribution progress bars, top tags, and top domains.
-   - **Cleanup Tools**: Audit duplicate URLs, untitled bookmarks, uncategorized links, empty tags, and invalid URLs with review tables before applying changes.
-
-6. **Import, Export & Backup**:
-   - **Import**: Validate JSON files with statistics on valid, invalid, and duplicate links, plus options to skip or import duplicates.
-   - **Export**: One-click download of `bookmark.json` without any sensitive tokens or secrets.
-
-7. **Theming & Responsiveness**:
-   - Clean, professional design with **Light**, **Dark**, and **System** mode support.
-   - Fully responsive on Desktop, Laptop, Tablet, and Mobile devices (with mobile navigation drawer).
-
----
+**Important:** If you have an older data file, such as `bookmarks.json` or `placement-tracker.json`, do not delete it manually until you have confirmed that any existing bookmarks have been safely migrated to `bookmark.json`.
 
 ## Tech Stack
 
-- **React 19**
-- **TypeScript**
-- **Vite**
-- **Tailwind CSS v4**
-- **Lucide React Icons**
-- **Google Identity Services (GIS) & Google Drive REST API v3**
+The exact stack depends on the project files. This project may use:
 
----
+- React
+- TypeScript
+- Vite
+- CSS / Tailwind CSS
+- Google Identity Services (OAuth 2.0)
+- Google Drive API
 
-## Project Structure
+Check `package.json` for the dependencies and scripts used by the current repository.
 
-```
-├── .env.example                     # Environment variables template
-├── index.html                       # HTML entry point with metadata & GIS script
-├── metadata.json                    # Applet metadata configuration
-├── package.json                     # Dependencies and scripts
-├── tsconfig.json                    # TypeScript configuration
-├── vite.config.ts                   # Vite configuration
-└── src/
-    ├── main.tsx                     # React application root
-    ├── App.tsx                      # Dashboard orchestrator and views
-    ├── index.css                    # Tailwind CSS configuration
-    ├── types/
-    │   └── bookmark.ts              # Core TypeScript interfaces & schemas
-    ├── services/
-    │   ├── googleAuth.ts            # Direct Google OAuth 2.0 (GIS) service
-    │   └── googleDrive.ts           # Google Drive REST API v3 service
-    ├── context/
-    │   └── BookmarkContext.tsx      # Central application state & sync engine
-    ├── utils/
-    │   └── urlHelper.ts             # URL normalization, domain & favicon helpers
-    ├── pages/
-    │   ├── LoginPage.tsx            # Standalone Google OAuth landing page
-    │   ├── CleanupPage.tsx          # Deduplication and audit tools
-    │   ├── StatisticsPage.tsx       # Live analytics & metrics
-    │   └── SettingsPage.tsx         # Preferences, Google Account & Drive info
-    └── components/
-        ├── common/
-        │   ├── Header.tsx           # Global search, Drive status, Add button
-        │   ├── Sidebar.tsx          # Navigation, categories, tools, profile
-        │   ├── StatsCards.tsx       # Quick stat metric cards
-        │   ├── EmptyState.tsx       # Contextual empty state illustrations
-        │   └── Toast.tsx            # Accessible notifications
-        ├── bookmarks/
-        │   ├── BookmarkCard.tsx     # Rich grid card component
-        │   ├── BookmarkRow.tsx      # Compact list row component
-        │   ├── BookmarkModal.tsx    # Add / Edit form with duplicate check
-        │   ├── BulkActionBar.tsx    # Multi-selection floating action toolbar
-        │   ├── BookmarkNotesModal.tsx # Personal notes viewer and editor
-        │   └── RelatedBookmarksModal.tsx # Related bookmarks recommendations
-        └── modals/
-            ├── ConfirmDialog.tsx    # Accessible confirmation modal
-            ├── CategoryManagerModal.tsx # Manage & reassign categories
-            ├── ImportModal.tsx      # JSON validation and import wizard
-            ├── ExportModal.tsx      # Download and backup dialog
-            └── ConflictDialog.tsx   # Drive sync conflict resolution dialog
-```
+## Getting Started
 
----
+### Prerequisites
 
-## Google Cloud Setup Documentation
+- Node.js and npm
+- A Google account
+- A Google Cloud project with the Google Drive API enabled
+- An OAuth 2.0 Client ID configured for a web application
 
-Follow these steps to configure your Google Cloud project for Google OAuth and Drive storage:
-
-### 1. Create or Select a Google Cloud Project
-1. Navigate to the [Google Cloud Console](https://console.cloud.google.com/).
-2. Click **Select a project** > **New Project**.
-3. Name your project (e.g. `Bookmarks App`) and click **Create**.
-
-### 2. Enable Google Drive API
-1. In the navigation menu, go to **APIs & Services** > **Library**.
-2. Search for **Google Drive API**.
-3. Click on **Google Drive API** and select **Enable**.
-
-### 3. Configure OAuth Consent Screen
-1. Go to **APIs & Services** > **OAuth consent screen**.
-2. Select **External** (or **Internal** for Google Workspace orgs) and click **Create**.
-3. Fill in:
-   - **App name**: `Bookmarks`
-   - **User support email**: Your email address
-   - **Developer contact information**: Your email address
-4. Click **Save and Continue**.
-5. In the **Scopes** step, click **Add or Remove Scopes** and add:
-   - `.../auth/drive.file` (Per-file Drive access)
-   - `.../auth/userinfo.profile` (Display name & avatar)
-   - `.../auth/userinfo.email` (User email)
-6. If testing in "Testing" mode, add your Google account email under **Test users**.
-
-### 4. Create OAuth Client Credentials
-1. Go to **APIs & Services** > **Credentials**.
-2. Click **Create Credentials** > **OAuth client ID**.
-3. Select **Application type**: **Web application**.
-4. Set **Name**: `Bookmarks Web Client`.
-5. Under **Authorized JavaScript origins**, add your development or production URL:
-   - Local development: `http://localhost:3000` or `http://localhost:5173`
-   - Production / Hosted URL: `https://your-domain.com`
-6. Click **Create**.
-7. Copy your **Client ID** (it ends with `.apps.googleusercontent.com`). Note: A client secret is **not** used or needed in client-side OAuth.
-
-### 5. Set Environment Variable
-In your project root, create a `.env` file from `.env.example`:
+### 1. Clone the repository
 
 ```bash
-VITE_GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+git clone <YOUR_REPOSITORY_URL>
+cd <YOUR_PROJECT_FOLDER>
 ```
 
-*(Note: You can also enter or paste your Client ID or Access Token directly on the login screen inside the app).*
+Replace the placeholders with your repository URL and folder name.
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Configure Google OAuth
+
+1. Open the [Google Cloud Console](https://console.cloud.google.com/).
+2. Select the Google Cloud project used by the application.
+3. Enable the **Google Drive API**.
+4. Configure the OAuth consent screen / Google Auth Platform as required.
+5. Create an **OAuth 2.0 Client ID** with application type **Web application**.
+6. Under **Authorized JavaScript origins**, add the exact origin used by your development or deployed application. Do not include a path.
+7. Add authorized redirect URIs only if the app's OAuth flow actually uses redirect URIs.
+
+For local Vite development, the origin is commonly:
+
+```text
+http://localhost:5173
+```
+
+Use the actual origin printed by your development server if it differs. For production, add the exact deployed origin, for example `https://your-domain.example`.
+
+### 4. Set the environment variable
+
+If the application reads the client ID from `VITE_GOOGLE_CLIENT_ID`, create a `.env.local` file in the project root:
+
+```env
+VITE_GOOGLE_CLIENT_ID=YOUR_GOOGLE_OAUTH_WEB_CLIENT_ID
+```
+
+Replace the placeholder with your OAuth **Client ID**. It typically ends in:
+
+```text
+.apps.googleusercontent.com
+```
+
+Do not put a client secret in a frontend environment variable. Any `VITE_*` variable is exposed to browser code, so it must never contain secrets.
+
+If the app has a built-in configuration flow instead, follow the implementation already present in the repository.
+
+### 5. Start the development server
+
+```bash
+npm run dev
+```
+
+Open the local URL printed in the terminal.
+
+### 6. Build for production
+
+```bash
+npm run build
+```
+
+If the repository provides a preview script, you can test the production build with:
+
+```bash
+npm run preview
+```
+
+## Deploying
+
+This project can be deployed to a static hosting platform such as Vercel, provided the current application is compatible with static deployment.
+
+1. Push the project to GitHub.
+2. Import the repository into Vercel.
+3. Configure the required environment variable, such as `VITE_GOOGLE_CLIENT_ID`.
+4. Add the deployed domain to the OAuth client's **Authorized JavaScript origins**.
+5. Deploy and test Google Sign-In and Google Drive access on the deployed domain.
+
+Use the actual production domain; OAuth origins must match the domain from which the app runs.
+
+## Privacy and Security
+
+- Bookmark data is intended to be stored in the user's own Google Drive.
+- Google authentication and Drive permissions must be handled through the official Google authorization flow.
+- Never commit `.env.local`, OAuth client secrets, access tokens, or other credentials.
+- Keep `.env.local` in `.gitignore`.
+- Do not claim that data is synced unless a real Google Drive operation succeeds.
+- Review the OAuth scopes requested by the app and use the minimum permissions required.
+
+## Troubleshooting
+
+### Google Sign-In reports `origin_mismatch`
+
+- Confirm the current page's origin, including protocol and port.
+- Add that exact origin to **Authorized JavaScript origins** in Google Cloud Console.
+- Do not add a URL path or trailing route.
+- Save the OAuth configuration and allow time for changes to take effect.
+
+### Google Sign-In reports `invalid_client`
+
+- Confirm that the app uses the correct OAuth **Web Client ID**.
+- Make sure the client ID belongs to the intended Google Cloud project.
+- Verify that the environment variable is set correctly and restart the development server after changing it.
+
+### Google Drive access fails
+
+- Confirm that the Google Drive API is enabled.
+- Verify the authorization scopes and consent-screen configuration.
+- Check the browser console and network response for the actual error.
+- Make sure the app does not report a successful sync when the Drive request fails.
+
+### npm dependency installation fails
+
+- Check the Node.js version and `package.json`.
+- Use mutually compatible versions of Vite, its plugins, and related build dependencies.
+- Resolve dependency conflicts instead of hiding them with `--force` or `--legacy-peer-deps`.
+
+## Contributing
+
+1. Create a branch for your change.
+2. Make a focused update.
+3. Run the project's build and any available tests.
+4. Open a pull request with a short summary of the change.
+
+## License
+
+This project is licensed under the **MIT License**. See the [`LICENSE`](LICENSE) file for details.
 
 ---
 
-## Local Development
-
-1. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-
-2. **Start the development server**:
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:3000` in your browser.
-
-3. **Build for production**:
-   ```bash
-   npm run build
-   ```
-
----
-
-## Security Notes
-
-- **Zero Secrets in Frontend**: OAuth client secrets are never used in frontend browser code.
-- **Principle of Least Privilege**: Bookmarks requests only the `drive.file` scope, meaning it can only see and access files created by the application itself (`bookmarks/bookmark.json`), and has zero access to any other files in your Google Drive.
-- **No Remote Databases**: No third-party servers, proprietary databases, or external services ever store your bookmark data.
-- **Conflict Safety**: Remote modified timestamps are verified prior to syncing to prevent overwriting newer changes made in other tabs or devices.
+**Bookmarks — Save. Organize. Find.**
