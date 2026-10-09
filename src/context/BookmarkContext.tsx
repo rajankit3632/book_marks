@@ -145,14 +145,16 @@ interface BookmarkContextType {
 
   // Category management
   createCategory: (name: string) => void;
+  createCategoriesBulk: (names: string[]) => void;
   renameCategory: (oldName: string, newName: string) => Promise<boolean>;
   deleteCategory: (name: string, replacement: string) => Promise<boolean>;
 
   // Import / Export
   importBookmarksData: (
     incoming: Bookmark[],
-    mode: 'skip' | 'add'
-  ) => Promise<{ imported: number; skipped: number; total: number }>;
+    mode: 'skip' | 'add',
+    newCategoriesToCreate?: string[]
+  ) => Promise<{ imported: number; skipped: number; total: number; failed: number }>;
   exportBookmarksData: () => void;
 
   // Toasts
@@ -1611,6 +1613,24 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     addToast(`Category "${clean}" created`, 'success');
   };
 
+  const createCategoriesBulk = (names: string[]) => {
+    if (!names || names.length === 0) return;
+    const currentSet = new Set(categories.map((c) => c.toLowerCase()));
+    const toAdd: string[] = [];
+    names.forEach((n) => {
+      const clean = n.trim();
+      if (clean && !currentSet.has(clean.toLowerCase()) && !toAdd.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+        toAdd.push(clean);
+      }
+    });
+    if (toAdd.length === 0) return;
+    const updated = [...customCategories, ...toAdd];
+    setCustomCategories(updated);
+    try {
+      localStorage.setItem(LOCAL_STORAGE_CUSTOM_CATS, JSON.stringify(updated));
+    } catch {}
+  };
+
   const renameCategory = async (oldName: string, newName: string): Promise<boolean> => {
     const cleanNew = newName.trim();
     if (!cleanNew || oldName === cleanNew) return false;
@@ -1680,29 +1700,49 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Import / Export
   const importBookmarksData = async (
     incoming: Bookmark[],
-    mode: 'skip' | 'add'
-  ): Promise<{ imported: number; skipped: number; total: number }> => {
+    mode: 'skip' | 'add',
+    newCategoriesToCreate?: string[]
+  ): Promise<{ imported: number; skipped: number; total: number; failed: number }> => {
+    // 1. Create any requested new categories first
+    if (newCategoriesToCreate && newCategoriesToCreate.length > 0) {
+      createCategoriesBulk(newCategoriesToCreate);
+    }
+
     const existingUrlSet = new Set(dataset.bookmarks.map((b) => normalizeUrl(b.url)));
     const toAdd: Bookmark[] = [];
     let skipped = 0;
+    let failed = 0;
 
     const now = new Date().toISOString();
 
     for (const b of incoming) {
-      const norm = normalizeUrl(b.url);
-      if (mode === 'skip' && existingUrlSet.has(norm)) {
-        skipped++;
-      } else {
-        toAdd.push({
-          ...b,
-          id: b.id || `bm_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-          url: norm,
-          favicon: b.favicon || getFaviconUrl(norm),
-          createdAt: b.createdAt || now,
-          updatedAt: now,
-          lastOpenedAt: b.lastOpenedAt || null,
-        });
-        existingUrlSet.add(norm);
+      try {
+        if (!b || !b.url) {
+          failed++;
+          continue;
+        }
+        const norm = normalizeUrl(b.url);
+        if (!norm) {
+          failed++;
+          continue;
+        }
+
+        if (mode === 'skip' && existingUrlSet.has(norm)) {
+          skipped++;
+        } else {
+          toAdd.push({
+            ...b,
+            id: b.id || `bm_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            url: norm,
+            favicon: b.favicon || getFaviconUrl(norm),
+            createdAt: b.createdAt || now,
+            updatedAt: now,
+            lastOpenedAt: b.lastOpenedAt || null,
+          });
+          existingUrlSet.add(norm);
+        }
+      } catch {
+        failed++;
       }
     }
 
@@ -1715,12 +1755,12 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     setDataset(newDataset);
     await syncDatasetToDrive(newDataset);
-    addToast(`Imported ${toAdd.length} bookmark${toAdd.length > 1 ? 's' : ''}`, 'success');
 
     return {
       imported: toAdd.length,
       skipped,
       total: incoming.length,
+      failed,
     };
   };
 
@@ -1889,6 +1929,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         bulkAddTag,
         bulkRemoveTag,
         createCategory,
+        createCategoriesBulk,
         renameCategory,
         deleteCategory,
         importBookmarksData,

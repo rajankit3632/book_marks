@@ -17,16 +17,19 @@ import {
   Settings,
   HardDrive,
   UserCheck,
+  FileCode,
 } from 'lucide-react';
 
 interface HeaderProps {
   onOpenAddModal: () => void;
+  onOpenImport: () => void;
   onToggleMobileMenu: () => void;
   isMobileMenuOpen: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenAddModal,
+  onOpenImport,
   onToggleMobileMenu,
   isMobileMenuOpen,
 }) => {
@@ -304,6 +307,18 @@ export const Header: React.FC<HeaderProps> = ({
               />
             </button>
           )}
+
+          {/* Import Chrome Bookmarks button (Requirement 1) */}
+          <button
+            onClick={onOpenImport}
+            title="Import bookmarks from Google Chrome export file"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-all whitespace-nowrap cursor-pointer shrink-0"
+          >
+            <FileCode className="w-4 h-4 text-sky-500" />
+            <span className="hidden md:inline">Import Chrome Bookmarks</span>
+            <span className="hidden sm:inline md:hidden">Import Chrome</span>
+            <span className="sm:hidden">Import</span>
+          </button>
 
           {/* + Add Bookmark button */}
           <button

@@ -155,6 +155,7 @@ const DashboardContent: React.FC = () => {
             setBookmarkToEdit(null);
             setIsAddModalOpen(true);
           }}
+          onOpenImport={() => setIsImportModalOpen(true)}
           onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           isMobileMenuOpen={isMobileMenuOpen}
         />
@@ -346,6 +347,7 @@ const DashboardContent: React.FC = () => {
                       setBookmarkToEdit(null);
                       setIsAddModalOpen(true);
                     }}
+                    onOpenImport={() => setIsImportModalOpen(true)}
                   />
                 ) : viewMode === 'grid' ? (
                   /* Grid Card View */

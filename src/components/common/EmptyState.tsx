@@ -1,9 +1,10 @@
 import React from 'react';
-import { Bookmark, Star, Pin, Search, Plus, FilterX } from 'lucide-react';
+import { Bookmark, Star, Pin, Search, Plus, FilterX, Upload } from 'lucide-react';
 
 interface EmptyStateProps {
   type: 'no-bookmarks' | 'no-favorites' | 'no-pinned' | 'no-results' | 'no-category' | 'no-tag';
   onAddBookmark?: () => void;
+  onOpenImport?: () => void;
   onClearFilters?: () => void;
   searchTerm?: string;
   categoryName?: string;
@@ -13,6 +14,7 @@ interface EmptyStateProps {
 export const EmptyState: React.FC<EmptyStateProps> = ({
   type,
   onAddBookmark,
+  onOpenImport,
   onClearFilters,
   searchTerm,
   categoryName,
@@ -130,15 +132,26 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mb-6 leading-relaxed">
         Save your first website to get started. Your links will be automatically synced and safely stored in your Google Drive.
       </p>
-      {onAddBookmark && (
-        <button
-          onClick={onAddBookmark}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl shadow-md hover:shadow-lg transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Bookmark</span>
-        </button>
-      )}
+      <div className="flex items-center gap-3 flex-wrap justify-center">
+        {onAddBookmark && (
+          <button
+            onClick={onAddBookmark}
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl shadow-md hover:shadow-lg transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Bookmark</span>
+          </button>
+        )}
+        {onOpenImport && (
+          <button
+            onClick={onOpenImport}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xs transition-all cursor-pointer"
+          >
+            <Upload className="w-4 h-4 text-sky-500" />
+            <span>Import Chrome Bookmarks</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 };
