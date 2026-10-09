@@ -6,7 +6,6 @@ import {
   isGisLoaded,
 } from '../services/googleAuth';
 import { LegalModal } from '../components/legal/LegalModal';
-import { OAuthSettingsModal } from '../components/modals/OAuthSettingsModal';
 import { LegalDocId } from '../data/legalPolicies';
 import {
   BookmarkCheck,
@@ -19,7 +18,6 @@ import {
   Sun,
   Moon,
   Lock,
-  Key,
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -40,7 +38,6 @@ export const LoginPage: React.FC = () => {
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocId>('terms');
   const [consentWarning, setConsentWarning] = useState(false);
-  const [isOAuthModalOpen, setIsOAuthModalOpen] = useState(false);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const vercelOrigin = 'https://book-marks-one.vercel.app';
@@ -109,32 +106,19 @@ export const LoginPage: React.FC = () => {
           <span className="font-bold text-sm tracking-tight uppercase">BOOKMARKS</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsOAuthModalOpen(true)}
-            type="button"
-            title="Configure Google OAuth Client ID & Origins"
-            aria-label="OAuth Setup"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
-          >
-            <Key className="w-3.5 h-3.5 text-blue-500" />
-            <span className="hidden sm:inline">OAuth Setup</span>
-          </button>
-
-          <button
-            onClick={toggleTheme}
-            type="button"
-            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
-          >
-            {isDark ? (
-              <Moon className="w-4 h-4 text-amber-300 fill-amber-300/30" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-500 fill-amber-500/30" />
-            )}
-          </button>
-        </div>
+        <button
+          onClick={toggleTheme}
+          type="button"
+          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
+        >
+          {isDark ? (
+            <Moon className="w-4 h-4 text-amber-300 fill-amber-300/30" />
+          ) : (
+            <Sun className="w-4 h-4 text-amber-500 fill-amber-500/30" />
+          )}
+        </button>
       </header>
 
       {/* Subtle background glow */}
@@ -425,12 +409,6 @@ export const LoginPage: React.FC = () => {
         isOpen={legalModalOpen}
         initialDocId={activeLegalDoc}
         onClose={() => setLegalModalOpen(false)}
-      />
-
-      {/* Google OAuth & Origins Setup Modal */}
-      <OAuthSettingsModal
-        isOpen={isOAuthModalOpen}
-        onClose={() => setIsOAuthModalOpen(false)}
       />
     </div>
   );
