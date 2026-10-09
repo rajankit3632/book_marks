@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   Cloud,
+  CloudOff,
   Sun,
   Moon,
   Settings,
@@ -151,13 +152,15 @@ export const Header: React.FC<HeaderProps> = ({
                         ? 'rgba(16, 185, 129, 0.3)'
                         : syncState.status === 'conflict'
                         ? 'rgba(245, 158, 11, 0.3)'
+                        : syncState.status === 'offline'
+                        ? 'rgba(148, 163, 184, 0.3)'
                         : 'rgba(239, 68, 68, 0.3)',
                   }}
                 >
                   {syncState.status === 'syncing' && (
                     <>
                       <RefreshCw className="w-3 h-3 text-blue-500 animate-spin" />
-                      <span className="text-blue-600 dark:text-blue-400">Syncing Drive...</span>
+                      <span className="text-blue-600 dark:text-blue-400">Syncing...</span>
                     </>
                   )}
                   {syncState.status === 'synced' && (
@@ -169,13 +172,19 @@ export const Header: React.FC<HeaderProps> = ({
                   {syncState.status === 'conflict' && (
                     <>
                       <AlertTriangle className="w-3 h-3 text-amber-500" />
-                      <span className="text-amber-700 dark:text-amber-400">Conflict</span>
+                      <span className="text-amber-700 dark:text-amber-400">Sync conflict</span>
+                    </>
+                  )}
+                  {syncState.status === 'offline' && (
+                    <>
+                      <CloudOff className="w-3 h-3 text-slate-500" />
+                      <span className="text-slate-600 dark:text-slate-400">Offline</span>
                     </>
                   )}
                   {syncState.status === 'error' && (
                     <>
                       <Cloud className="w-3 h-3 text-rose-500" />
-                      <span className="text-rose-700 dark:text-rose-400">Sync Error</span>
+                      <span className="text-rose-700 dark:text-rose-400">Sync error</span>
                     </>
                   )}
                 </button>

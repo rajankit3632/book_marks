@@ -8,8 +8,11 @@ export interface DriveFileInfo {
   id: string;
   name: string;
   modifiedTime: string;
+  version?: string | number;
+  headRevisionId?: string;
   etag?: string;
   size?: string;
+  md5Checksum?: string;
 }
 
 export interface DriveInitResult {
@@ -19,7 +22,34 @@ export interface DriveInitResult {
   dataset: BookmarkDataset;
   etag: string;
   modifiedTime: string;
+  version?: string | number;
+  headRevisionId?: string;
   isNew: boolean;
+}
+
+export interface KnownRemoteVersion {
+  modifiedTime?: string | null;
+  version?: string | number | null;
+  headRevisionId?: string | null;
+  etag?: string | null;
+}
+
+export interface DriveUpdateResult {
+  etag: string;
+  modifiedTime: string;
+  version?: string | number;
+  headRevisionId?: string;
+}
+
+export interface ThreeWayMergeResult {
+  merged: BookmarkDataset;
+  hasUnresolvableConflict: boolean;
+  addedLocally: number;
+  addedRemotely: number;
+  updatedLocally: number;
+  updatedRemotely: number;
+  deletedLocally: number;
+  deletedRemotely: number;
 }
 
 /**
@@ -99,6 +129,304 @@ export function mergeDatasets(local: BookmarkDataset, remote: BookmarkDataset): 
     updatedAt: new Date().toISOString(),
     bookmarks: Array.from(map.values()),
   };
+}
+
+/**
+ * Checks if two bookmarks have identical content fields (ignoring non-substantive discrepancies).
+ */
+export function areBookmarksEqual(a: Bookmark, b: Bookmark): boolean {
+  if (a.id !== b.id) return false;
+  if (a.url !== b.url) return false;
+  if (a.title !== b.title) return false;
+  if ((a.description || '') !== (b.description || '')) return false;
+  if ((a.category || '') !== (b.category || '')) return false;
+  if (Boolean(a.favorite) !== Boolean(b.favorite)) return false;
+  if (Boolean(a.pinned) !== Boolean(b.pinned)) return false;
+  if ((a.notes || '') !== (b.notes || '')) return false;
+  const aTags = (a.tags || []).slice().sort().join(',');
+  const bTags = (b.tags || []).slice().sort().join(',');
+  return aTags === bTags;
+}
+
+/**
+ * Fast content equality check between two bookmark datasets to avoid false conflicts.
+ */
+export function areDatasetsContentEqual(a: BookmarkDataset, b: BookmarkDataset): boolean {
+  if (!a || !b) return false;
+  if (a.bookmarks.length !== b.bookmarks.length) return false;
+
+  const aMap = new Map<string, Bookmark>();
+  a.bookmarks.forEach((item) => aMap.set(item.id, item));
+
+  for (const bItem of b.bookmarks) {
+    const aItem = aMap.get(bItem.id);
+    if (!aItem) return false;
+    if (!areBookmarksEqual(aItem, bItem)) return false;
+  }
+  return true;
+}
+
+/**
+ * True 3-Way Merge between:
+ * - base: last confirmed synced version
+ * - local: local tab modifications
+ * - remote: latest remote version on Google Drive
+ *
+ * Preserves additions from both sides, respects clean deletions, unions tags,
+ * and only raises hasUnresolvableConflict if both sides concurrently modified
+ * core fields of the same bookmark in conflicting ways.
+ */
+export function threeWayMergeDatasets(
+  base: BookmarkDataset | null,
+  local: BookmarkDataset,
+  remote: BookmarkDataset
+): ThreeWayMergeResult {
+  if (!base) {
+    const merged = mergeDatasets(local, remote);
+    return {
+      merged,
+      hasUnresolvableConflict: false,
+      addedLocally: 0,
+      addedRemotely: 0,
+      updatedLocally: 0,
+      updatedRemotely: 0,
+      deletedLocally: 0,
+      deletedRemotely: 0,
+    };
+  }
+
+  const baseMap = new Map<string, Bookmark>();
+  (base.bookmarks || []).forEach((b) => baseMap.set(b.id, b));
+
+  const localMap = new Map<string, Bookmark>();
+  (local.bookmarks || []).forEach((b) => localMap.set(b.id, b));
+
+  const remoteMap = new Map<string, Bookmark>();
+  (remote.bookmarks || []).forEach((b) => remoteMap.set(b.id, b));
+
+  const allIds = new Set<string>([
+    ...baseMap.keys(),
+    ...localMap.keys(),
+    ...remoteMap.keys(),
+  ]);
+
+  const mergedBookmarks: Bookmark[] = [];
+  let hasUnresolvableConflict = false;
+  let addedLocally = 0;
+  let addedRemotely = 0;
+  let updatedLocally = 0;
+  let updatedRemotely = 0;
+  let deletedLocally = 0;
+  let deletedRemotely = 0;
+
+  for (const id of allIds) {
+    const inBase = baseMap.get(id);
+    const inLocal = localMap.get(id);
+    const inRemote = remoteMap.get(id);
+
+    // Case 1: Exists in base, local, and remote
+    if (inBase && inLocal && inRemote) {
+      const localChanged = !areBookmarksEqual(inBase, inLocal);
+      const remoteChanged = !areBookmarksEqual(inBase, inRemote);
+
+      if (!localChanged && !remoteChanged) {
+        // Neither modified: keep as is
+        mergedBookmarks.push(inLocal);
+      } else if (localChanged && !remoteChanged) {
+        // Only local modified: keep local modification
+        mergedBookmarks.push(inLocal);
+        updatedLocally++;
+      } else if (!localChanged && remoteChanged) {
+        // Only remote modified: accept remote modification
+        mergedBookmarks.push(inRemote);
+        updatedRemotely++;
+      } else {
+        // Both modified
+        if (areBookmarksEqual(inLocal, inRemote)) {
+          mergedBookmarks.push(inLocal);
+        } else {
+          // Merge properties safely
+          const localTime = new Date(inLocal.updatedAt).getTime() || 0;
+          const remoteTime = new Date(inRemote.updatedAt).getTime() || 0;
+
+          // Merge tags safely
+          const mergedTags = Array.from(
+            new Set([...(inLocal.tags || []), ...(inRemote.tags || [])])
+          );
+
+          const mergedBookmark: Bookmark = {
+            id,
+            url: inLocal.url !== inBase.url ? inLocal.url : inRemote.url,
+            title: inLocal.title !== inBase.title ? inLocal.title : inRemote.title,
+            description:
+              inLocal.description !== inBase.description
+                ? inLocal.description
+                : inRemote.description,
+            category:
+              inLocal.category !== inBase.category
+                ? inLocal.category
+                : inRemote.category,
+            tags: mergedTags,
+            favicon: inLocal.favicon || inRemote.favicon,
+            favorite:
+              inLocal.favorite !== inBase.favorite
+                ? inLocal.favorite
+                : inRemote.favorite,
+            pinned:
+              inLocal.pinned !== inBase.pinned ? inLocal.pinned : inRemote.pinned,
+            notes: inLocal.notes !== inBase.notes ? inLocal.notes : inRemote.notes,
+            createdAt: inBase.createdAt || inLocal.createdAt,
+            updatedAt: localTime >= remoteTime ? inLocal.updatedAt : inRemote.updatedAt,
+            lastOpenedAt: inLocal.lastOpenedAt || inRemote.lastOpenedAt,
+          };
+
+          // Check if both made conflicting changes to the core URL
+          if (
+            inLocal.url !== inBase.url &&
+            inRemote.url !== inBase.url &&
+            inLocal.url !== inRemote.url
+          ) {
+            hasUnresolvableConflict = true;
+          }
+
+          mergedBookmarks.push(mergedBookmark);
+          updatedLocally++;
+          updatedRemotely++;
+        }
+      }
+    }
+    // Case 2: In base, deleted in local, still in remote
+    else if (inBase && !inLocal && inRemote) {
+      const remoteChanged = !areBookmarksEqual(inBase, inRemote);
+      if (remoteChanged) {
+        // Remote modified after base: preserve remote edit to prevent accidental data loss
+        mergedBookmarks.push(inRemote);
+      } else {
+        // Local deleted, remote untouched: respect local deletion
+        deletedLocally++;
+      }
+    }
+    // Case 3: In base, in local, deleted in remote
+    else if (inBase && inLocal && !inRemote) {
+      const localChanged = !areBookmarksEqual(inBase, inLocal);
+      if (localChanged) {
+        // Local modified after base: preserve local modification
+        mergedBookmarks.push(inLocal);
+      } else {
+        // Remote deleted, local untouched: respect remote deletion
+        deletedRemotely++;
+      }
+    }
+    // Case 4: Not in base, added in both local and remote
+    else if (!inBase && inLocal && inRemote) {
+      if (areBookmarksEqual(inLocal, inRemote)) {
+        mergedBookmarks.push(inLocal);
+      } else {
+        const localTime = new Date(inLocal.updatedAt).getTime() || 0;
+        const remoteTime = new Date(inRemote.updatedAt).getTime() || 0;
+        mergedBookmarks.push(localTime >= remoteTime ? inLocal : inRemote);
+      }
+    }
+    // Case 5: Added only in local
+    else if (!inBase && inLocal && !inRemote) {
+      mergedBookmarks.push(inLocal);
+      addedLocally++;
+    }
+    // Case 6: Added only in remote
+    else if (!inBase && !inLocal && inRemote) {
+      mergedBookmarks.push(inRemote);
+      addedRemotely++;
+    }
+  }
+
+  return {
+    merged: {
+      version: Math.max(local.version || 1, remote.version || 1),
+      updatedAt: new Date().toISOString(),
+      bookmarks: mergedBookmarks,
+    },
+    hasUnresolvableConflict,
+    addedLocally,
+    addedRemotely,
+    updatedLocally,
+    updatedRemotely,
+    deletedLocally,
+    deletedRemotely,
+  };
+}
+
+/**
+ * Checks whether remote Google Drive metadata indicates a newer file revision
+ * compared to our known remote version.
+ */
+export function hasRemoteVersionChanged(
+  known: KnownRemoteVersion | string,
+  remote: {
+    modifiedTime: string;
+    version?: string | number;
+    headRevisionId?: string;
+    etag?: string;
+  }
+): boolean {
+  if (typeof known === 'string') {
+    if (!known || !remote.modifiedTime) return false;
+    const knownMs = new Date(known).getTime();
+    const remoteMs = new Date(remote.modifiedTime).getTime();
+    return Math.abs(knownMs - remoteMs) > 1000;
+  }
+
+  // Head revision ID is the most definitive revision indicator in Drive v3
+  if (known.headRevisionId && remote.headRevisionId) {
+    return known.headRevisionId !== remote.headRevisionId;
+  }
+
+  // Version number comparison
+  if (known.version != null && remote.version != null) {
+    return String(known.version) !== String(remote.version);
+  }
+
+  // ETag comparison
+  if (known.etag && remote.etag && known.etag !== '*' && remote.etag !== '*') {
+    const cleanKnown = known.etag.replace(/^"|"$/g, '').replace(/^W\//, '');
+    const cleanRemote = remote.etag.replace(/^"|"$/g, '').replace(/^W\//, '');
+    if (cleanKnown !== cleanRemote) {
+      if (known.modifiedTime && remote.modifiedTime) {
+        const knownMs = new Date(known.modifiedTime).getTime();
+        const remoteMs = new Date(remote.modifiedTime).getTime();
+        return Math.abs(knownMs - remoteMs) > 1000;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Fallback to modifiedTime with 1s clock skew tolerance
+  if (known.modifiedTime && remote.modifiedTime) {
+    const knownMs = new Date(known.modifiedTime).getTime();
+    const remoteMs = new Date(remote.modifiedTime).getTime();
+    return Math.abs(knownMs - remoteMs) > 1000;
+  }
+
+  return false;
+}
+
+/**
+ * Fetches full metadata for a file in Google Drive.
+ */
+export async function getDriveFileMetadata(
+  fileId: string,
+  token: string
+): Promise<DriveFileInfo> {
+  const url = `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,modifiedTime,version,headRevisionId,etag,size,md5Checksum`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('Session expired. Please sign in again.');
+    if (res.status === 404) throw new Error(`${FILE_NAME} file was not found in Google Drive`);
+    throw new Error(`Failed to fetch file metadata (${res.status})`);
+  }
+  return await res.json();
 }
 
 /**
@@ -278,10 +606,16 @@ export async function listTargetFiles(folderId: string, token: string): Promise<
 export async function readBookmarksFile(
   fileId: string,
   token: string
-): Promise<{ dataset: BookmarkDataset; etag: string; modifiedTime: string }> {
-  // First fetch metadata to get modifiedTime and ETag
+): Promise<{
+  dataset: BookmarkDataset;
+  etag: string;
+  modifiedTime: string;
+  version?: string | number;
+  headRevisionId?: string;
+}> {
+  // First fetch metadata to get modifiedTime, version, headRevisionId and ETag
   const metaRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,modifiedTime`,
+    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,modifiedTime,version,headRevisionId,etag`,
     {
       headers: { Authorization: `Bearer ${token}` },
     }
@@ -294,7 +628,9 @@ export async function readBookmarksFile(
 
   const metaData = await metaRes.json();
   const modifiedTime = metaData.modifiedTime || new Date().toISOString();
-  const etag = metaRes.headers.get('ETag') || modifiedTime;
+  const version = metaData.version;
+  const headRevisionId = metaData.headRevisionId;
+  const etag = metaRes.headers.get('ETag') || metaData.etag || modifiedTime;
 
   // Then fetch content
   const contentRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
@@ -308,7 +644,7 @@ export async function readBookmarksFile(
   const rawJson = await contentRes.json();
   const dataset = validateBookmarkDataset(rawJson);
 
-  return { dataset, etag, modifiedTime };
+  return { dataset, etag, modifiedTime, version, headRevisionId };
 }
 
 /**
@@ -319,7 +655,13 @@ export async function createBookmarksFile(
   folderId: string,
   initialDataset: BookmarkDataset,
   token: string
-): Promise<{ fileId: string; etag: string; modifiedTime: string }> {
+): Promise<{
+  fileId: string;
+  etag: string;
+  modifiedTime: string;
+  version?: string | number;
+  headRevisionId?: string;
+}> {
   const metadata = {
     name: FILE_NAME,
     mimeType: 'application/json',
@@ -341,7 +683,7 @@ export async function createBookmarksFile(
     closeDelimiter;
 
   const response = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,version,headRevisionId,etag',
     {
       method: 'POST',
       headers: {
@@ -357,53 +699,75 @@ export async function createBookmarksFile(
   }
 
   const data = await response.json();
-  const etag = response.headers.get('ETag') || data.modifiedTime || new Date().toISOString();
+  let modifiedTime = data.modifiedTime;
+  let version = data.version;
+  let headRevisionId = data.headRevisionId;
+  let etag = response.headers.get('ETag') || data.etag || '';
+
+  // Confirm metadata if essential fields were omitted by upload proxy
+  if (!modifiedTime || version == null) {
+    try {
+      const confirmed = await getDriveFileMetadata(data.id, token);
+      modifiedTime = confirmed.modifiedTime || modifiedTime;
+      version = confirmed.version != null ? confirmed.version : version;
+      headRevisionId = confirmed.headRevisionId || headRevisionId;
+      etag = confirmed.etag || etag;
+    } catch {
+      // Fallback
+    }
+  }
+
+  modifiedTime = modifiedTime || new Date().toISOString();
+  etag = etag || modifiedTime;
+
   return {
     fileId: data.id,
     etag,
-    modifiedTime: data.modifiedTime || new Date().toISOString(),
+    modifiedTime,
+    version,
+    headRevisionId,
   };
 }
 
 /**
  * Updates bookmark.json in Google Drive using files.update (PATCH uploadType=media)
  * Reuses existing fileId and does NOT create a new file.
+ * Accurately tracks remote revision and avoids false conflicts.
  */
 export async function updateBookmarksFile(
   fileId: string,
   dataset: BookmarkDataset,
   token: string,
-  knownModifiedTime?: string | null
-): Promise<{ etag: string; modifiedTime: string }> {
-  // Check if remote file was updated by another session
-  if (knownModifiedTime) {
+  knownVersion?: KnownRemoteVersion | string | null,
+  force: boolean = false
+): Promise<DriveUpdateResult> {
+  // Check if remote file was updated by another session or device
+  if (knownVersion && !force) {
     try {
-      const checkRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,modifiedTime`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (checkRes.ok) {
-        const meta = await checkRes.json();
-        if (meta.modifiedTime && meta.modifiedTime !== knownModifiedTime) {
-          // Newer remote file detected!
-          const remoteContent = await readBookmarksFile(fileId, token);
+      const remoteMeta = await getDriveFileMetadata(fileId, token);
+      if (hasRemoteVersionChanged(knownVersion, remoteMeta)) {
+        // Version differs on Drive. Inspect content to check for real difference.
+        const remoteContent = await readBookmarksFile(fileId, token);
+        if (!areDatasetsContentEqual(remoteContent.dataset, dataset)) {
+          // True external modification detected!
           const error: any = new Error('Remote file conflict detected');
           error.code = 'CONFLICT';
           error.remoteDataset = remoteContent.dataset;
-          error.remoteModifiedTime = meta.modifiedTime;
+          error.remoteMetadata = remoteMeta;
+          error.remoteModifiedTime = remoteMeta.modifiedTime;
           throw error;
         }
       }
     } catch (e: any) {
       if (e.code === 'CONFLICT') throw e;
-      // Network error during conflict check, proceed with upload cautiously
+      // Network check issue: proceed cautiously
     }
   }
 
   const content = JSON.stringify(dataset, null, 2);
 
   const response = await fetch(
-    `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,
+    `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media&fields=id,name,modifiedTime,version,headRevisionId,etag`,
     {
       method: 'PATCH',
       headers: {
@@ -421,10 +785,28 @@ export async function updateBookmarksFile(
   }
 
   const data = await response.json();
-  const modifiedTime = data.modifiedTime || new Date().toISOString();
-  const etag = response.headers.get('ETag') || modifiedTime;
+  let modifiedTime = data.modifiedTime;
+  let version = data.version;
+  let headRevisionId = data.headRevisionId;
+  let etag = response.headers.get('ETag') || data.etag || '';
 
-  return { etag, modifiedTime };
+  // Confirm server metadata if upload response lacked full fields
+  if (!modifiedTime || version == null) {
+    try {
+      const confirmed = await getDriveFileMetadata(fileId, token);
+      modifiedTime = confirmed.modifiedTime || modifiedTime;
+      version = confirmed.version != null ? confirmed.version : version;
+      headRevisionId = confirmed.headRevisionId || headRevisionId;
+      etag = confirmed.etag || etag;
+    } catch {
+      // Fallback
+    }
+  }
+
+  modifiedTime = modifiedTime || new Date().toISOString();
+  etag = etag || modifiedTime;
+
+  return { etag, modifiedTime, version, headRevisionId };
 }
 
 /**
@@ -482,6 +864,8 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
       dataset: initialDataset,
       etag: created.etag,
       modifiedTime: created.modifiedTime,
+      version: created.version,
+      headRevisionId: created.headRevisionId,
       isNew: true,
     };
   }
@@ -489,7 +873,7 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
   // Case B: Exactly ONE bookmark.json exists, and NO legacy or duplicate files exist
   if (canonicalFiles.length === 1 && legacyPtFiles.length === 0 && legacyBmFiles.length === 0) {
     const singleFile = canonicalFiles[0];
-    const { dataset, etag, modifiedTime } = await readBookmarksFile(singleFile.id, token);
+    const { dataset, etag, modifiedTime, version, headRevisionId } = await readBookmarksFile(singleFile.id, token);
     return {
       folderId,
       folderName,
@@ -497,6 +881,8 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
       dataset,
       etag,
       modifiedTime,
+      version,
+      headRevisionId,
       isNew: false,
     };
   }
@@ -526,6 +912,8 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
   let finalFileId: string;
   let finalEtag: string;
   let finalModifiedTime: string;
+  let finalVersion: string | number | undefined;
+  let finalHeadRevisionId: string | undefined;
 
   if (primaryCanonical) {
     // Update existing canonical bookmark.json via files.update (DO NOT create duplicate)
@@ -533,11 +921,14 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
       primaryCanonical.id,
       consolidatedDataset,
       token,
-      null
+      null,
+      true
     );
     finalFileId = primaryCanonical.id;
     finalEtag = updateRes.etag;
     finalModifiedTime = updateRes.modifiedTime;
+    finalVersion = updateRes.version;
+    finalHeadRevisionId = updateRes.headRevisionId;
   } else {
     // No bookmark.json existed yet (only placement-tracker.json existed)
     // Create ONE canonical bookmark.json with the merged data
@@ -545,6 +936,8 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
     finalFileId = createRes.fileId;
     finalEtag = createRes.etag;
     finalModifiedTime = createRes.modifiedTime;
+    finalVersion = createRes.version;
+    finalHeadRevisionId = createRes.headRevisionId;
   }
 
   // Verification step: Ensure the canonical file can be read and verified
@@ -577,6 +970,8 @@ export async function initializeDriveBookmarks(token: string): Promise<DriveInit
     dataset: consolidatedDataset,
     etag: finalEtag,
     modifiedTime: finalModifiedTime,
+    version: finalVersion,
+    headRevisionId: finalHeadRevisionId,
     isNew: false,
   };
 }

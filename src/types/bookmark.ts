@@ -30,7 +30,7 @@ export interface GoogleUser {
 
 export type AuthMode = 'google' | 'guest';
 
-export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error' | 'conflict';
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error' | 'conflict' | 'offline';
 
 export interface DriveSyncState {
   status: SyncStatus;
@@ -40,6 +40,8 @@ export interface DriveSyncState {
   folderName: string | null;
   etag: string | null;
   remoteModifiedTime: string | null;
+  version?: string | number | null;
+  headRevisionId?: string | null;
   errorMessage: string | null;
   conflictData: BookmarkDataset | null;
 }

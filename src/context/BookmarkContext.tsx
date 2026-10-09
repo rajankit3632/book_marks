@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from 'react';
 import {
   Bookmark,
@@ -33,6 +34,9 @@ import {
   renameDriveFolder,
   getDriveFolderMetadata,
   mergeDatasets,
+  threeWayMergeDatasets,
+  areDatasetsContentEqual,
+  KnownRemoteVersion,
 } from '../services/googleDrive';
 import {
   loadGuestBookmarks,
@@ -330,61 +334,257 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
   }, []);
 
-  // Sync to Drive internal helper (or save to localStorage if Guest)
-  const syncDatasetToDrive = useCallback(
-    async (newDataset: BookmarkDataset): Promise<boolean> => {
-      // If user is Guest, store in local device storage only (Requirement 4)
-      if (isGuest) {
-        saveGuestBookmarks(newDataset);
-        return true;
-      }
+  // Drive file version tracking & write queue serialization
+  const remoteVersionRef = useRef<KnownRemoteVersion>({
+    modifiedTime: null,
+    version: null,
+    headRevisionId: null,
+    etag: null,
+  });
+  const lastSyncedDatasetRef = useRef<BookmarkDataset | null>(null);
+  const pendingDatasetRef = useRef<BookmarkDataset | null>(null);
+  const isWritingRef = useRef<boolean>(false);
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const tabIdRef = useRef<string>(
+    `tab_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`
+  );
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
 
-      if (!token || !syncState.fileId) {
-        return false;
-      }
+  // Serialized writer: executes Drive writes one at a time, preventing race conditions
+  const executeNextDriveWrite = useCallback(async () => {
+    if (isWritingRef.current) return;
 
-      setSyncState((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'offline',
+        errorMessage: 'Working offline. Changes are saved locally on this device.',
+      }));
+      return;
+    }
+
+    const currentFileId = syncState.fileId;
+    const currentToken = token;
+    if (!currentFileId || !currentToken) return;
+
+    const datasetToSave = pendingDatasetRef.current;
+    if (!datasetToSave) return;
+
+    pendingDatasetRef.current = null;
+    isWritingRef.current = true;
+    setSyncState((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
+
+    try {
+      const result = await updateBookmarksFile(
+        currentFileId,
+        datasetToSave,
+        currentToken,
+        remoteVersionRef.current,
+        false
+      );
+
+      const confirmedVersion: KnownRemoteVersion = {
+        modifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
+        etag: result.etag,
+      };
+
+      remoteVersionRef.current = confirmedVersion;
+      lastSyncedDatasetRef.current = datasetToSave;
 
       try {
-        const result = await updateBookmarksFile(
-          syncState.fileId,
-          newDataset,
-          token,
-          syncState.remoteModifiedTime
+        localStorage.setItem(
+          'bookmarks_drive_confirmed_version',
+          JSON.stringify(confirmedVersion)
+        );
+        localStorage.removeItem('bookmarks_local_working_copy');
+      } catch {}
+
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'synced',
+        etag: result.etag,
+        remoteModifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
+        lastSyncedAt: new Date().toISOString(),
+        conflictData: null,
+        errorMessage: null,
+      }));
+
+      // Broadcast saved event to other open tabs
+      if (syncChannelRef.current) {
+        try {
+          syncChannelRef.current.postMessage({
+            type: 'DRIVE_FILE_SAVED',
+            tabId: tabIdRef.current,
+            fileId: currentFileId,
+            version: confirmedVersion,
+            dataset: datasetToSave,
+          });
+        } catch {}
+      }
+    } catch (err: any) {
+      if (err.code === 'CONFLICT') {
+        console.log('[Drive Sync] External remote change detected. Attempting safe 3-way merge...');
+        const remoteDataset = err.remoteDataset as BookmarkDataset;
+        const remoteMeta = err.remoteMetadata;
+
+        const mergeResult = threeWayMergeDatasets(
+          lastSyncedDatasetRef.current,
+          datasetToSave,
+          remoteDataset
         );
 
-        setSyncState((prev) => ({
-          ...prev,
-          status: 'synced',
-          etag: result.etag,
-          remoteModifiedTime: result.modifiedTime,
-          lastSyncedAt: new Date().toISOString(),
-          conflictData: null,
-          errorMessage: null,
-        }));
-        return true;
-      } catch (err: any) {
-        if (err.code === 'CONFLICT') {
+        if (!mergeResult.hasUnresolvableConflict) {
+          // Automatic safe resolution: no contradictory edits
+          console.log('[Drive Sync] Safe 3-way merge succeeded without conflict.');
+          setDataset(mergeResult.merged);
+
+          const newRemoteVersion: KnownRemoteVersion = {
+            modifiedTime: remoteMeta?.modifiedTime || err.remoteModifiedTime,
+            version: remoteMeta?.version,
+            headRevisionId: remoteMeta?.headRevisionId,
+            etag: remoteMeta?.etag,
+          };
+          remoteVersionRef.current = newRemoteVersion;
+
+          try {
+            const saveMergedRes = await updateBookmarksFile(
+              currentFileId,
+              mergeResult.merged,
+              currentToken,
+              newRemoteVersion,
+              true // force save merged dataset
+            );
+
+            const confirmedVersion: KnownRemoteVersion = {
+              modifiedTime: saveMergedRes.modifiedTime,
+              version: saveMergedRes.version,
+              headRevisionId: saveMergedRes.headRevisionId,
+              etag: saveMergedRes.etag,
+            };
+
+            remoteVersionRef.current = confirmedVersion;
+            lastSyncedDatasetRef.current = mergeResult.merged;
+
+            setSyncState((prev) => ({
+              ...prev,
+              status: 'synced',
+              etag: saveMergedRes.etag,
+              remoteModifiedTime: saveMergedRes.modifiedTime,
+              version: saveMergedRes.version,
+              headRevisionId: saveMergedRes.headRevisionId,
+              lastSyncedAt: new Date().toISOString(),
+              conflictData: null,
+              errorMessage: null,
+            }));
+
+            addToast('Safely merged and synced changes with Google Drive', 'info');
+
+            if (syncChannelRef.current) {
+              try {
+                syncChannelRef.current.postMessage({
+                  type: 'DRIVE_FILE_SAVED',
+                  tabId: tabIdRef.current,
+                  fileId: currentFileId,
+                  version: confirmedVersion,
+                  dataset: mergeResult.merged,
+                });
+              } catch {}
+            }
+          } catch (mergeSaveErr: any) {
+            console.error('Failed to save merged dataset to Drive:', mergeSaveErr);
+            setSyncState((prev) => ({
+              ...prev,
+              status: 'conflict',
+              conflictData: remoteDataset,
+              remoteModifiedTime: err.remoteModifiedTime,
+              errorMessage: 'A newer version of your bookmarks exists on Google Drive.',
+            }));
+            addToast('Google Drive sync conflict detected.', 'warning');
+          }
+        } else {
+          // Genuine unresolvable conflict: prompt user
           setSyncState((prev) => ({
             ...prev,
             status: 'conflict',
-            conflictData: err.remoteDataset,
+            conflictData: remoteDataset,
             remoteModifiedTime: err.remoteModifiedTime,
             errorMessage: 'A newer version of your bookmarks exists on Google Drive.',
           }));
           addToast('Google Drive sync conflict detected.', 'warning');
-        } else {
-          setSyncState((prev) => ({
-            ...prev,
-            status: 'error',
-            errorMessage: err.message || 'Unable to sync with Google Drive. Please check your connection and try again.',
-          }));
-          addToast('Unable to sync with Google Drive. Please check your connection.', 'error');
         }
-        return false;
+      } else {
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        setSyncState((prev) => ({
+          ...prev,
+          status: isOffline ? 'offline' : 'error',
+          errorMessage: err.message || 'Unable to sync with Google Drive. Changes saved locally.',
+        }));
+
+        // Preserve datasetToSave in pending so it can retry automatically when online
+        pendingDatasetRef.current = datasetToSave;
+        addToast(
+          isOffline
+            ? 'Offline: changes saved locally on this device.'
+            : 'Google Drive sync paused. Your changes are saved safely on this device.',
+          'warning'
+        );
       }
+    } finally {
+      isWritingRef.current = false;
+      // If user queued newer changes during the save, execute them immediately
+      if (pendingDatasetRef.current !== null) {
+        executeNextDriveWrite();
+      }
+    }
+  }, [syncState.fileId, token, addToast]);
+
+  // Queues save with debouncing to coalesce rapid keystrokes/mutations into a single write
+  const queueSaveToDrive = useCallback(
+    (newDataset: BookmarkDataset, immediate: boolean = false): Promise<boolean> => {
+      if (isGuest) {
+        saveGuestBookmarks(newDataset);
+        return Promise.resolve(true);
+      }
+
+      try {
+        localStorage.setItem('bookmarks_local_working_copy', JSON.stringify(newDataset));
+      } catch {}
+
+      pendingDatasetRef.current = newDataset;
+
+      if (!token || !syncState.fileId) {
+        return Promise.resolve(false);
+      }
+
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      if (immediate) {
+        executeNextDriveWrite();
+      } else {
+        debounceTimerRef.current = setTimeout(() => {
+          debounceTimerRef.current = null;
+          executeNextDriveWrite();
+        }, 350);
+      }
+
+      return Promise.resolve(true);
     },
-    [isGuest, token, syncState.fileId, syncState.remoteModifiedTime, addToast]
+    [isGuest, token, syncState.fileId, executeNextDriveWrite]
+  );
+
+  // Sync to Drive helper (delegates to queue with immediate execution)
+  const syncDatasetToDrive = useCallback(
+    async (newDataset: BookmarkDataset): Promise<boolean> => {
+      return queueSaveToDrive(newDataset, true);
+    },
+    [queueSaveToDrive]
   );
 
   // Load from Google Drive on login
@@ -407,7 +607,6 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Use "Merge Datasets" behavior to preserve local bookmarks and remote bookmarks.
         setDataset((prevLocal) => {
           if (prevLocal.bookmarks.length > 0 && driveData.dataset.bookmarks.length === 0) {
-            // Local has bookmarks, Drive is empty -> Preserve local and upload to Drive
             finalDataset = {
               ...prevLocal,
               updatedAt: new Date().toISOString(),
@@ -415,7 +614,6 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             needsDriveUpdate = true;
             return finalDataset;
           } else if (prevLocal.bookmarks.length > 0 && driveData.dataset.bookmarks.length > 0) {
-            // Both have bookmarks -> Merge
             finalDataset = mergeDatasets(prevLocal, driveData.dataset);
             if (finalDataset.bookmarks.length !== driveData.dataset.bookmarks.length) {
               needsDriveUpdate = true;
@@ -428,16 +626,36 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         let activeEtag = driveData.etag;
         let activeModifiedTime = driveData.modifiedTime;
+        let activeVersion = driveData.version;
+        let activeHeadRevisionId = driveData.headRevisionId;
 
         if (needsDriveUpdate) {
           try {
-            const upRes = await updateBookmarksFile(driveData.fileId, finalDataset, authToken, null);
+            const upRes = await updateBookmarksFile(
+              driveData.fileId,
+              finalDataset,
+              authToken,
+              null,
+              true
+            );
             activeEtag = upRes.etag;
             activeModifiedTime = upRes.modifiedTime;
+            activeVersion = upRes.version;
+            activeHeadRevisionId = upRes.headRevisionId;
           } catch (syncErr) {
             console.warn('Failed to upload merged local data to Google Drive:', syncErr);
           }
         }
+
+        const confirmedVersion: KnownRemoteVersion = {
+          modifiedTime: activeModifiedTime,
+          version: activeVersion,
+          headRevisionId: activeHeadRevisionId,
+          etag: activeEtag,
+        };
+
+        remoteVersionRef.current = confirmedVersion;
+        lastSyncedDatasetRef.current = finalDataset;
 
         setSyncState({
           status: 'synced',
@@ -447,6 +665,8 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           folderName: driveData.folderName,
           etag: activeEtag,
           remoteModifiedTime: activeModifiedTime,
+          version: activeVersion,
+          headRevisionId: activeHeadRevisionId,
           errorMessage: null,
           conflictData: null,
         });
@@ -458,9 +678,10 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       } catch (err: any) {
         console.error('Failed to initialize Drive data:', err);
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
         setSyncState((prev) => ({
           ...prev,
-          status: 'error',
+          status: isOffline ? 'offline' : 'error',
           errorMessage: err.message || 'Failed to initialize Google Drive storage.',
         }));
         addToast(err.message || 'Failed to load bookmarks from Google Drive', 'error');
@@ -624,8 +845,19 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         syncState.fileId,
         mergedDataset,
         token,
-        syncState.remoteModifiedTime
+        remoteVersionRef.current,
+        true
       );
+
+      const confirmedVersion: KnownRemoteVersion = {
+        modifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
+        etag: result.etag,
+      };
+
+      remoteVersionRef.current = confirmedVersion;
+      lastSyncedDatasetRef.current = mergedDataset;
 
       // Update state once confirmed by Drive
       setDataset(mergedDataset);
@@ -634,6 +866,8 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         status: 'synced',
         etag: result.etag,
         remoteModifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
         lastSyncedAt: new Date().toISOString(),
       }));
 
@@ -641,6 +875,18 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       clearGuestBookmarks();
       setPendingGuestDataset(null);
       setIsTransferModalOpen(false);
+
+      if (syncChannelRef.current) {
+        try {
+          syncChannelRef.current.postMessage({
+            type: 'DRIVE_FILE_SAVED',
+            tabId: tabIdRef.current,
+            fileId: syncState.fileId,
+            version: confirmedVersion,
+            dataset: mergedDataset,
+          });
+        } catch {}
+      }
 
       addToast(
         `Successfully transferred ${addedCount} bookmarks to Google Drive (${mergedCount} merged)`,
@@ -653,7 +899,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'error'
       );
     }
-  }, [pendingGuestDataset, token, syncState, dataset, addToast]);
+  }, [pendingGuestDataset, token, syncState.fileId, dataset, addToast]);
 
   const startFreshDriveBookmarks = useCallback(() => {
     setPendingGuestDataset(null);
@@ -684,6 +930,19 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [isGuest, addToast]);
 
   const logout = () => {
+    remoteVersionRef.current = {
+      modifiedTime: null,
+      version: null,
+      headRevisionId: null,
+      etag: null,
+    };
+    lastSyncedDatasetRef.current = null;
+    pendingDatasetRef.current = null;
+    try {
+      localStorage.removeItem('bookmarks_local_working_copy');
+      localStorage.removeItem('bookmarks_drive_confirmed_version');
+    } catch {}
+
     if (isGuest) {
       setIsGuestState(false);
       setGuestSessionActive(false);
@@ -711,6 +970,8 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       folderName: null,
       etag: null,
       remoteModifiedTime: null,
+      version: null,
+      headRevisionId: null,
       errorMessage: null,
       conflictData: null,
     });
@@ -732,33 +993,57 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      const { dataset: remoteDataset, etag, modifiedTime } = await readBookmarksFile(
-        syncState.fileId,
-        token
-      );
+      const {
+        dataset: remoteDataset,
+        etag,
+        modifiedTime,
+        version,
+        headRevisionId,
+      } = await readBookmarksFile(syncState.fileId, token);
+
+      const confirmedVersion: KnownRemoteVersion = {
+        modifiedTime,
+        version,
+        headRevisionId,
+        etag,
+      };
 
       let finalDataset = remoteDataset;
       let needsUpload = false;
 
-      // Safe conflict / merge:
-      if (dataset.bookmarks.length > 0 && remoteDataset.bookmarks.length === 0) {
-        // Local has bookmarks, Drive is empty -> Preserve local and upload
-        finalDataset = {
-          ...dataset,
-          updatedAt: new Date().toISOString(),
-        };
-        needsUpload = true;
-      } else if (dataset.bookmarks.length > 0 && remoteDataset.bookmarks.length > 0) {
-        finalDataset = mergeDatasets(dataset, remoteDataset);
-        if (finalDataset.bookmarks.length !== remoteDataset.bookmarks.length) {
+      const localWorking = pendingDatasetRef.current || dataset;
+      if (localWorking.bookmarks.length > 0 && !areDatasetsContentEqual(localWorking, remoteDataset)) {
+        const mergeResult = threeWayMergeDatasets(
+          lastSyncedDatasetRef.current,
+          localWorking,
+          remoteDataset
+        );
+        finalDataset = mergeResult.merged;
+        if (!areDatasetsContentEqual(finalDataset, remoteDataset)) {
           needsUpload = true;
         }
       }
 
       setDataset(finalDataset);
+      pendingDatasetRef.current = null;
 
       if (needsUpload) {
-        const upRes = await updateBookmarksFile(syncState.fileId, finalDataset, token, null);
+        const upRes = await updateBookmarksFile(
+          syncState.fileId,
+          finalDataset,
+          token,
+          confirmedVersion,
+          true
+        );
+        const newConfirmed: KnownRemoteVersion = {
+          modifiedTime: upRes.modifiedTime,
+          version: upRes.version,
+          headRevisionId: upRes.headRevisionId,
+          etag: upRes.etag,
+        };
+        remoteVersionRef.current = newConfirmed;
+        lastSyncedDatasetRef.current = finalDataset;
+
         setSyncState((prev) => ({
           ...prev,
           status: 'synced',
@@ -766,9 +1051,15 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           folderName: currentFolderName,
           etag: upRes.etag,
           remoteModifiedTime: upRes.modifiedTime,
+          version: upRes.version,
+          headRevisionId: upRes.headRevisionId,
           conflictData: null,
+          errorMessage: null,
         }));
       } else {
+        remoteVersionRef.current = confirmedVersion;
+        lastSyncedDatasetRef.current = remoteDataset;
+
         setSyncState((prev) => ({
           ...prev,
           status: 'synced',
@@ -776,18 +1067,22 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           folderName: currentFolderName,
           etag,
           remoteModifiedTime: modifiedTime,
+          version,
+          headRevisionId,
           conflictData: null,
+          errorMessage: null,
         }));
       }
 
       addToast('Bookmarks synced successfully from Google Drive', 'success');
     } catch (err: any) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       setSyncState((prev) => ({
         ...prev,
-        status: 'error',
+        status: isOffline ? 'offline' : 'error',
         errorMessage: err.message || 'Unable to sync with Google Drive',
       }));
-      addToast('Failed to sync with Google Drive', 'error');
+      addToast(isOffline ? 'Working offline.' : 'Failed to sync with Google Drive', 'error');
     }
   };
 
@@ -854,23 +1149,144 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     setDataset(targetDataset);
-    // Overwrite remote with force
+    pendingDatasetRef.current = null;
+
     try {
-      const result = await updateBookmarksFile(syncState.fileId, targetDataset, token, null);
+      setSyncState((prev) => ({ ...prev, status: 'syncing' }));
+      const result = await updateBookmarksFile(
+        syncState.fileId,
+        targetDataset,
+        token,
+        null,
+        true
+      );
+
+      const confirmedVersion: KnownRemoteVersion = {
+        modifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
+        etag: result.etag,
+      };
+
+      remoteVersionRef.current = confirmedVersion;
+      lastSyncedDatasetRef.current = targetDataset;
+
       setSyncState((prev) => ({
         ...prev,
         status: 'synced',
         conflictData: null,
         remoteModifiedTime: result.modifiedTime,
+        version: result.version,
+        headRevisionId: result.headRevisionId,
         etag: result.etag,
         lastSyncedAt: new Date().toISOString(),
         errorMessage: null,
       }));
+
+      if (syncChannelRef.current) {
+        try {
+          syncChannelRef.current.postMessage({
+            type: 'DRIVE_FILE_SAVED',
+            tabId: tabIdRef.current,
+            fileId: syncState.fileId,
+            version: confirmedVersion,
+            dataset: targetDataset,
+          });
+        } catch {}
+      }
+
       addToast('Conflict resolved and synced to Google Drive', 'success');
     } catch (err: any) {
+      console.error('Failed to save resolved conflict to Drive:', err);
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage: err.message || 'Failed to save resolved bookmarks to Google Drive',
+      }));
       addToast('Failed to save resolved bookmarks to Drive', 'error');
     }
   };
+
+  // Cross-tab coordination & online/offline listeners
+  useEffect(() => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel('bookmarks_drive_sync_channel');
+        syncChannelRef.current = channel;
+
+        channel.onmessage = (event) => {
+          const data = event.data;
+          if (!data || data.tabId === tabIdRef.current) return;
+          if (!syncState.fileId || data.fileId !== syncState.fileId) return;
+
+          if (data.type === 'DRIVE_FILE_SAVED') {
+            console.log('[Cross-Tab Sync] Received update from another tab');
+            if (!pendingDatasetRef.current && !isWritingRef.current) {
+              setDataset(data.dataset);
+              lastSyncedDatasetRef.current = data.dataset;
+              remoteVersionRef.current = data.version;
+              setSyncState((prev) => ({
+                ...prev,
+                status: 'synced',
+                etag: data.version.etag,
+                remoteModifiedTime: data.version.modifiedTime,
+                version: data.version.version,
+                headRevisionId: data.version.headRevisionId,
+                lastSyncedAt: new Date().toISOString(),
+                conflictData: null,
+              }));
+            } else if (pendingDatasetRef.current) {
+              const merged = threeWayMergeDatasets(
+                lastSyncedDatasetRef.current,
+                pendingDatasetRef.current,
+                data.dataset
+              );
+              setDataset(merged.merged);
+              lastSyncedDatasetRef.current = data.dataset;
+              remoteVersionRef.current = data.version;
+              queueSaveToDrive(merged.merged, false);
+            }
+          }
+        };
+      }
+    } catch (e) {
+      console.warn('BroadcastChannel initialization error:', e);
+    }
+
+    const handleOnline = () => {
+      console.log('[Network] Back online');
+      if (pendingDatasetRef.current) {
+        executeNextDriveWrite();
+      } else {
+        setSyncState((prev) => (prev.status === 'offline' ? { ...prev, status: 'synced' } : prev));
+      }
+    };
+
+    const handleOffline = () => {
+      console.log('[Network] Went offline');
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'offline',
+        errorMessage: 'Working offline. Changes are saved locally on this device.',
+      }));
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      if (syncChannelRef.current) {
+        syncChannelRef.current.close();
+        syncChannelRef.current = null;
+      }
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncState.fileId, queueSaveToDrive, executeNextDriveWrite]);
 
   // Selection methods
   const toggleSelectId = (id: string) => {
@@ -943,7 +1359,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(updatedDataset);
-    syncDatasetToDrive(updatedDataset);
+    queueSaveToDrive(updatedDataset);
     addToast(`Saved "${newBookmark.title}"`, 'success');
 
     return {
@@ -970,7 +1386,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
+    queueSaveToDrive(newDataset);
     addToast('Bookmark updated', 'success');
     return true;
   };
@@ -986,7 +1402,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     setDataset(newDataset);
     setSelectedIds((prev) => prev.filter((item) => item !== id));
-    syncDatasetToDrive(newDataset);
+    queueSaveToDrive(newDataset, true);
     addToast('Bookmark deleted', 'info');
     return true;
   };
@@ -1008,7 +1424,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
+    queueSaveToDrive(newDataset);
     addToast(newFav ? 'Added to favorites' : 'Removed from favorites', 'info');
     return true;
   };
@@ -1030,7 +1446,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
+    queueSaveToDrive(newDataset);
     addToast(newPin ? 'Bookmark pinned' : 'Bookmark unpinned', 'info');
     return true;
   };
@@ -1048,7 +1464,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
+    queueSaveToDrive(newDataset);
 
     // Open link in new browser tab
     window.open(bookmark.url, '_blank', 'noopener,noreferrer');
