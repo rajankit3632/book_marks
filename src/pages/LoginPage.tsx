@@ -5,18 +5,42 @@ import {
   ensureGisLoaded,
   isGisLoaded,
 } from '../services/googleAuth';
+import { LegalModal } from '../components/legal/LegalModal';
+import { OAuthSettingsModal } from '../components/modals/OAuthSettingsModal';
+import { LegalDocId } from '../data/legalPolicies';
 import {
   BookmarkCheck,
   AlertCircle,
   ExternalLink,
   Copy,
   Check,
+  User,
+  Shield,
+  Sun,
+  Moon,
+  Lock,
+  Key,
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithGoogle, isAuthenticating, loginError } = useBookmarks();
+  const {
+    loginWithGoogle,
+    loginAsGuest,
+    isAuthenticating,
+    loginError,
+    themeMode,
+    isDark,
+    toggleTheme,
+    hasAcceptedConsent,
+    acceptConsent,
+  } = useBookmarks();
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [agreeChecked, setAgreeChecked] = useState<boolean>(() => hasAcceptedConsent);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocId>('terms');
+  const [consentWarning, setConsentWarning] = useState(false);
+  const [isOAuthModalOpen, setIsOAuthModalOpen] = useState(false);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const vercelOrigin = 'https://book-marks-one.vercel.app';
@@ -40,7 +64,19 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleOpenDoc = (docId: LegalDocId) => {
+    setActiveLegalDoc(docId);
+    setLegalModalOpen(true);
+  };
+
   const handleSignIn = async () => {
+    if (!agreeChecked && !hasAcceptedConsent) {
+      setConsentWarning(true);
+      return;
+    }
+    setConsentWarning(false);
+    acceptConsent();
+
     const clientIdToUse = getGoogleClientId();
     console.log('[LoginPage] Initiating Google Sign-In with Client ID:', clientIdToUse);
     console.log('[LoginPage] Origin making request:', currentOrigin);
@@ -48,14 +84,64 @@ export const LoginPage: React.FC = () => {
     await loginWithGoogle(clientIdToUse || undefined);
   };
 
-  const isPopupClosedError = loginError?.toLowerCase().includes('popup') || loginError?.toLowerCase().includes('origin');
+  const handleGuestSignIn = () => {
+    if (!agreeChecked && !hasAcceptedConsent) {
+      setConsentWarning(true);
+      return;
+    }
+    setConsentWarning(false);
+    acceptConsent();
+    loginAsGuest();
+  };
+
+  const isPopupClosedError =
+    loginError?.toLowerCase().includes('popup') ||
+    loginError?.toLowerCase().includes('origin');
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative overflow-hidden">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between items-center px-4 py-6 relative overflow-hidden">
+      {/* Top Bar with Theme Toggle */}
+      <header className="w-full max-w-4xl flex items-center justify-between z-20">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+            <BookmarkCheck className="w-4 h-4" />
+          </div>
+          <span className="font-bold text-sm tracking-tight uppercase">BOOKMARKS</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsOAuthModalOpen(true)}
+            type="button"
+            title="Configure Google OAuth Client ID & Origins"
+            aria-label="OAuth Setup"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
+          >
+            <Key className="w-3.5 h-3.5 text-blue-500" />
+            <span className="hidden sm:inline">OAuth Setup</span>
+          </button>
+
+          <button
+            onClick={toggleTheme}
+            type="button"
+            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
+          >
+            {isDark ? (
+              <Moon className="w-4 h-4 text-amber-300 fill-amber-300/30" />
+            ) : (
+              <Sun className="w-4 h-4 text-amber-500 fill-amber-500/30" />
+            )}
+          </button>
+        </div>
+      </header>
+
       {/* Subtle background glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-500/10 dark:bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
 
-      <main className="w-full max-w-md relative z-10 space-y-5">
+      {/* Center Main Card */}
+      <main className="w-full max-w-md relative z-10 space-y-5 my-auto py-4">
         {/* Brand Header */}
         <div className="text-center">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-500/20 mb-3 animate-scale-up">
@@ -68,7 +154,7 @@ export const LoginPage: React.FC = () => {
             Save. Organize. Find.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
-            Your personal bookmarks, saved directly in your Google Drive without intermediate databases.
+            Your personal bookmarks, saved directly in your Google Drive or locally on this device.
           </p>
         </div>
 
@@ -195,13 +281,157 @@ export const LoginPage: React.FC = () => {
             </svg>
             <span>{isAuthenticating ? 'Connecting to Google...' : 'Continue with Google'}</span>
           </button>
+
+          {/* Separator OR */}
+          <div className="relative flex items-center justify-center my-3">
+            <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+            <span className="bg-white dark:bg-slate-900 px-3 text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest absolute">
+              OR
+            </span>
+          </div>
+
+          {/* Continue as Guest Button (Requirement 1 & 3) */}
+          <button
+            onClick={handleGuestSignIn}
+            disabled={isAuthenticating}
+            type="button"
+            className="w-full flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-sm shadow-xs active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
+          >
+            <User className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+            <span>Continue as Guest</span>
+          </button>
+
+          {/* Consent Checkbox & Legal Notice (Section 2) */}
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+            <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-600 dark:text-slate-400 select-none">
+              <input
+                type="checkbox"
+                checked={agreeChecked}
+                onChange={(e) => {
+                  setAgreeChecked(e.target.checked);
+                  if (e.target.checked) {
+                    setConsentWarning(false);
+                    acceptConsent();
+                  }
+                }}
+                className="mt-0.5 w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-700 focus:ring-blue-500/20 cursor-pointer"
+              />
+              <span className="leading-snug">
+                I agree to the{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleOpenDoc('terms');
+                  }}
+                  className="text-blue-600 dark:text-blue-400 font-semibold hover:underline inline cursor-pointer"
+                >
+                  Terms and Conditions
+                </button>{' '}
+                and{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleOpenDoc('privacy');
+                  }}
+                  className="text-blue-600 dark:text-blue-400 font-semibold hover:underline inline cursor-pointer"
+                >
+                  Privacy Policy
+                </button>
+                .
+              </span>
+            </label>
+
+            {consentWarning && (
+              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-[11px] flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>Please acknowledge the Terms and Privacy Policy to continue.</span>
+              </div>
+            )}
+
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center leading-normal">
+              By signing in or continuing as a guest, your bookmarks are stored safely without third-party tracking.
+            </p>
+          </div>
         </div>
 
-        {/* Footer */}
-        <p className="text-center text-[11px] text-slate-400 dark:text-slate-500">
-          BOOKMARKS &bull; Save. Organize. Find. &bull; Stored exclusively in Google Drive
-        </p>
+        {/* Feature badges */}
+        <div className="grid grid-cols-2 gap-2 text-center text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="p-2 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800/60 flex items-center justify-center gap-1.5">
+            <Lock className="w-3 h-3 text-emerald-500" />
+            <span>Private Google Drive</span>
+          </div>
+          <div className="p-2 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800/60 flex items-center justify-center gap-1.5">
+            <Shield className="w-3 h-3 text-blue-500" />
+            <span>Local Device Guest Mode</span>
+          </div>
+        </div>
       </main>
+
+      {/* Footer with Links to all 6 Legal & Support Pages */}
+      <footer className="w-full max-w-2xl text-center z-10 pt-4 pb-2 space-y-2">
+        <nav aria-label="Footer legal links" className="flex items-center flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+          <button
+            onClick={() => handleOpenDoc('terms')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          >
+            Terms
+          </button>
+          <span>&bull;</span>
+          <button
+            onClick={() => handleOpenDoc('privacy')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          >
+            Privacy
+          </button>
+          <span>&bull;</span>
+          <button
+            onClick={() => handleOpenDoc('cookies')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          >
+            Cookies
+          </button>
+          <span>&bull;</span>
+          <button
+            onClick={() => handleOpenDoc('disclaimer')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          >
+            Disclaimer
+          </button>
+          <span>&bull;</span>
+          <button
+            onClick={() => handleOpenDoc('acceptable-use')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          >
+            Acceptable Use
+          </button>
+          <span>&bull;</span>
+          <button
+            onClick={() => handleOpenDoc('contact')}
+            className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer font-medium text-slate-700 dark:text-slate-300"
+          >
+            Support
+          </button>
+        </nav>
+
+        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+          &copy; {new Date().getFullYear()} BOOKMARKS &bull; Save. Organize. Find. &bull; Stored in Google Drive or local device
+        </p>
+      </footer>
+
+      {/* Accessible Legal Document Modal */}
+      <LegalModal
+        isOpen={legalModalOpen}
+        initialDocId={activeLegalDoc}
+        onClose={() => setLegalModalOpen(false)}
+      />
+
+      {/* Google OAuth & Origins Setup Modal */}
+      <OAuthSettingsModal
+        isOpen={isOAuthModalOpen}
+        onClose={() => setIsOAuthModalOpen(false)}
+      />
     </div>
   );
 };

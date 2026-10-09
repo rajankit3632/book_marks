@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Plus,
   BookmarkCheck,
+  Shield,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -36,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const {
     user,
+    isGuest,
     logout,
     bookmarks,
     activeNavView,
@@ -354,6 +356,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Settings className="w-4 h-4 text-slate-500" />
               <span>Settings</span>
             </button>
+
+            <button
+              onClick={() => handleNavClick('legal')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg font-medium transition-colors cursor-pointer ${
+                activeNavView === 'legal'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+              }`}
+            >
+              <Shield className="w-4 h-4 text-slate-500" />
+              <span>Legal & Policies</span>
+            </button>
           </div>
         </div>
 
@@ -374,11 +388,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }}
                 />
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {user.name}
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
+                    <span>{user.name}</span>
+                    {isGuest && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                        Guest
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {user.email}
+                    {isGuest ? 'Device storage only' : user.email}
                   </div>
                 </div>
               </div>

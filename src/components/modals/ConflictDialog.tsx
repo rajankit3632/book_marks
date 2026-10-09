@@ -3,9 +3,9 @@ import { useBookmarks } from '../../context/BookmarkContext';
 import { AlertTriangle, GitMerge, Download, UploadCloud } from 'lucide-react';
 
 export const ConflictDialog: React.FC = () => {
-  const { syncState, resolveConflict, bookmarks } = useBookmarks();
+  const { syncState, resolveConflict, bookmarks, isGuest } = useBookmarks();
 
-  if (syncState.status !== 'conflict' || !syncState.conflictData) return null;
+  if (isGuest || syncState.status !== 'conflict' || !syncState.conflictData) return null;
 
   const remoteCount = syncState.conflictData.bookmarks.length;
   const localCount = bookmarks.length;

@@ -34,17 +34,52 @@ import {
   getDriveFolderMetadata,
   mergeDatasets,
 } from '../services/googleDrive';
+import {
+  loadGuestBookmarks,
+  saveGuestBookmarks,
+  clearGuestBookmarks,
+  isGuestSessionActive,
+  setGuestSessionActive,
+  hasGuestBookmarks,
+  mergeGuestBookmarksIntoDrive,
+} from '../services/guestStorage';
+import {
+  LegalDocId,
+  getStoredLegalConsent,
+  saveStoredLegalConsent,
+  LEGAL_CONSENT_VERSION,
+} from '../data/legalPolicies';
 import { normalizeUrl, getFaviconUrl } from '../utils/urlHelper';
 
 interface BookmarkContextType {
   // Auth
   user: GoogleUser | null;
   token: string | null;
+  isGuest: boolean;
   isAuthenticating: boolean;
   loginError: string | null;
   loginWithGoogle: (clientId?: string) => Promise<boolean>;
   loginWithDirectToken: (token: string) => Promise<boolean>;
+  loginAsGuest: () => void;
   logout: () => void;
+  clearGuestData: () => void;
+
+  // Guest Drive Prompt & Transfer
+  isGuestDrivePromptOpen: boolean;
+  openGuestDrivePrompt: () => void;
+  closeGuestDrivePrompt: () => void;
+  isTransferModalOpen: boolean;
+  transferModalInfo: { guestCount: number; driveCount: number };
+  executeTransferGuestBookmarks: () => Promise<void>;
+  startFreshDriveBookmarks: () => void;
+  cancelGuestTransfer: () => void;
+
+  // Legal Modal & Consent
+  legalModalState: { isOpen: boolean; docId: LegalDocId };
+  openLegalModal: (docId: LegalDocId) => void;
+  closeLegalModal: () => void;
+  hasAcceptedConsent: boolean;
+  acceptConsent: () => void;
 
   // Sync
   syncState: DriveSyncState;
@@ -74,6 +109,8 @@ interface BookmarkContextType {
   setViewMode: (mode: ViewMode) => void;
   themeMode: ThemeMode;
   setThemeMode: (theme: ThemeMode) => void;
+  isDark: boolean;
+  toggleTheme: () => void;
   clearFilters: () => void;
 
   // Selection
@@ -129,8 +166,23 @@ const LOCAL_STORAGE_CUSTOM_CATS = 'bookmarks_custom_categories';
 
 export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Auth state
-  const [user, setUser] = useState<GoogleUser | null>(getCurrentUser());
-  const [token, setToken] = useState<string | null>(getAccessToken());
+  const [isGuest, setIsGuestState] = useState<boolean>(() => isGuestSessionActive());
+  const [user, setUser] = useState<GoogleUser | null>(() => {
+    if (isGuestSessionActive()) {
+      return {
+        id: 'guest-local-user',
+        name: 'Guest User',
+        email: 'Local Device Storage',
+        picture: `https://ui-avatars.com/api/?name=Guest+User&background=64748b&color=fff`,
+        isGuest: true,
+      };
+    }
+    return getCurrentUser();
+  });
+  const [token, setToken] = useState<string | null>(() => {
+    if (isGuestSessionActive()) return null;
+    return getAccessToken();
+  });
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -148,10 +200,15 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }));
 
   // Dataset
-  const [dataset, setDataset] = useState<BookmarkDataset>({
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    bookmarks: [],
+  const [dataset, setDataset] = useState<BookmarkDataset>(() => {
+    if (isGuestSessionActive()) {
+      return loadGuestBookmarks();
+    }
+    return {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      bookmarks: [],
+    };
   });
 
   // UI state preferences
@@ -187,11 +244,61 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
     try {
-      return (localStorage.getItem(LOCAL_STORAGE_THEME) as ThemeMode) || 'system';
+      const saved = (localStorage.getItem(LOCAL_STORAGE_THEME) || localStorage.getItem('bookmarks_theme')) as ThemeMode;
+      if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        return saved;
+      }
+      return 'system';
     } catch {
       return 'system';
     }
   });
+
+  // Track system preference for smooth auto-adaptation when mode is 'system'
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = (e: MediaQueryListEvent) => {
+      setSystemPrefersDark(e.matches);
+    };
+    mediaQuery.addEventListener('change', handler);
+    return () => mediaQuery.removeEventListener('change', handler);
+  }, []);
+
+  // Compute resolved dark mode state
+  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark);
+
+  // Apply dark class to document root immediately
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [isDark]);
+
+  // Set explicit theme and persist to localStorage
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
+    try {
+      localStorage.setItem('bookmarks_theme', mode);
+      localStorage.setItem(LOCAL_STORAGE_THEME, mode);
+    } catch {}
+  }, []);
+
+  // Quick toggle between Light and Dark mode for the header button
+  const toggleTheme = useCallback(() => {
+    const nextMode: ThemeMode = isDark ? 'light' : 'dark';
+    setThemeMode(nextMode);
+  }, [isDark, setThemeMode]);
 
   // Toast system
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -208,27 +315,6 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Theme application
-  const setThemeMode = useCallback((mode: ThemeMode) => {
-    setThemeModeState(mode);
-    try {
-      localStorage.setItem(LOCAL_STORAGE_THEME, mode);
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const isDark =
-      themeMode === 'dark' ||
-      (themeMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-
-    if (isDark) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [themeMode]);
-
   // Persist view and sort preferences
   const setViewMode = useCallback((mode: ViewMode) => {
     setViewModeState(mode);
@@ -244,9 +330,15 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
   }, []);
 
-  // Sync to Drive internal helper
+  // Sync to Drive internal helper (or save to localStorage if Guest)
   const syncDatasetToDrive = useCallback(
     async (newDataset: BookmarkDataset): Promise<boolean> => {
+      // If user is Guest, store in local device storage only (Requirement 4)
+      if (isGuest) {
+        saveGuestBookmarks(newDataset);
+        return true;
+      }
+
       if (!token || !syncState.fileId) {
         return false;
       }
@@ -292,7 +384,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return false;
       }
     },
-    [token, syncState.fileId, syncState.remoteModifiedTime, addToast]
+    [isGuest, token, syncState.fileId, syncState.remoteModifiedTime, addToast]
   );
 
   // Load from Google Drive on login
@@ -377,6 +469,36 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [addToast]
   );
 
+  // Guest Drive Prompt Modal state
+  const [isGuestDrivePromptOpen, setIsGuestDrivePromptOpen] = useState(false);
+  const openGuestDrivePrompt = useCallback(() => setIsGuestDrivePromptOpen(true), []);
+  const closeGuestDrivePrompt = useCallback(() => setIsGuestDrivePromptOpen(false), []);
+
+  // Guest Transfer to Drive state
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [pendingGuestDataset, setPendingGuestDataset] = useState<BookmarkDataset | null>(null);
+
+  // Legal Modal & Consent state
+  const [legalModalState, setLegalModalState] = useState<{ isOpen: boolean; docId: LegalDocId }>({
+    isOpen: false,
+    docId: 'terms',
+  });
+  const openLegalModal = useCallback((docId: LegalDocId) => {
+    setLegalModalState({ isOpen: true, docId });
+  }, []);
+  const closeLegalModal = useCallback(() => {
+    setLegalModalState((prev) => ({ ...prev, isOpen: false }));
+  }, []);
+
+  const [hasAcceptedConsent, setHasAcceptedConsent] = useState<boolean>(() => {
+    const stored = getStoredLegalConsent();
+    return Boolean(stored && stored.accepted && stored.version === LEGAL_CONSENT_VERSION);
+  });
+  const acceptConsent = useCallback(() => {
+    saveStoredLegalConsent(true);
+    setHasAcceptedConsent(true);
+  }, []);
+
   // Initial load if token exists in session
   useEffect(() => {
     if (token && user) {
@@ -389,12 +511,26 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsAuthenticating(true);
     setLoginError(null);
     try {
+      // Check if user currently has guest bookmarks to offer transfer
+      const hasGuest = hasGuestBookmarks();
+      const guestDataBeforeLogin = hasGuest ? loadGuestBookmarks() : null;
+
+      // Clear any guest state
+      setIsGuestState(false);
+      setGuestSessionActive(false);
+
       const clientId = (customClientId && customClientId.trim()) ? customClientId.trim() : getGoogleClientId();
       console.log('[Google Auth] Starting login flow with Client ID:', clientId);
       const authResult = await requestGoogleSignIn(clientId);
       setUser(authResult.user);
       setToken(authResult.token);
       await loadDataFromDrive(authResult.token);
+
+      // If user had guest bookmarks, prompt transfer dialog (Requirement 6)
+      if (guestDataBeforeLogin && guestDataBeforeLogin.bookmarks.length > 0) {
+        setPendingGuestDataset(guestDataBeforeLogin);
+        setIsTransferModalOpen(true);
+      }
       return true;
     } catch (err: any) {
       console.error('[Google Auth] Sign-in failed with error:', err);
@@ -411,6 +547,10 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsAuthenticating(true);
     setLoginError(null);
     try {
+      // Clear any guest state
+      setIsGuestState(false);
+      setGuestSessionActive(false);
+
       const authResult = await authenticateWithAccessToken(accessTokenStr);
       setUser(authResult.user);
       setToken(authResult.token);
@@ -425,7 +565,136 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  // Guest login action (Requirement 3 & 4)
+  const loginAsGuest = useCallback(() => {
+    setIsAuthenticating(false);
+    setLoginError(null);
+    setIsGuestState(true);
+    setGuestSessionActive(true);
+
+    const guestUser: GoogleUser = {
+      id: 'guest-local-user',
+      name: 'Guest User',
+      email: 'Local Device Storage',
+      picture: `https://ui-avatars.com/api/?name=Guest+User&background=64748b&color=fff`,
+      isGuest: true,
+    };
+    setUser(guestUser);
+    setToken(null);
+
+    // Load guest bookmarks from localStorage
+    const guestData = loadGuestBookmarks();
+    setDataset(guestData);
+
+    // Set sync state to offline / local-only
+    setSyncState({
+      status: 'synced',
+      lastSyncedAt: new Date().toISOString(),
+      fileId: null,
+      folderId: null,
+      folderName: 'Local Storage',
+      etag: null,
+      remoteModifiedTime: null,
+      errorMessage: null,
+      conflictData: null,
+    });
+
+    addToast('Welcome! Signed in as Guest. Your bookmarks are saved on this device.', 'info');
+  }, [addToast]);
+
+  // Transfer actions (Requirement 6)
+  const transferModalInfo = useMemo(() => ({
+    guestCount: pendingGuestDataset?.bookmarks.length || 0,
+    driveCount: dataset.bookmarks.length,
+  }), [pendingGuestDataset, dataset.bookmarks.length]);
+
+  const executeTransferGuestBookmarks = useCallback(async () => {
+    if (!pendingGuestDataset || !token || !syncState.fileId) {
+      setIsTransferModalOpen(false);
+      return;
+    }
+    try {
+      const { mergedDataset, addedCount, mergedCount } = mergeGuestBookmarksIntoDrive(
+        pendingGuestDataset,
+        dataset
+      );
+
+      // Save merged dataset to Google Drive
+      const result = await updateBookmarksFile(
+        syncState.fileId,
+        mergedDataset,
+        token,
+        syncState.remoteModifiedTime
+      );
+
+      // Update state once confirmed by Drive
+      setDataset(mergedDataset);
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'synced',
+        etag: result.etag,
+        remoteModifiedTime: result.modifiedTime,
+        lastSyncedAt: new Date().toISOString(),
+      }));
+
+      // Transfer confirmed successful: safely clear local guest data
+      clearGuestBookmarks();
+      setPendingGuestDataset(null);
+      setIsTransferModalOpen(false);
+
+      addToast(
+        `Successfully transferred ${addedCount} bookmarks to Google Drive (${mergedCount} merged)`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Failed to transfer bookmarks to Google Drive:', err);
+      addToast(
+        `Google Drive transfer failed: ${err.message || 'Error'}. Guest bookmarks preserved on device.`,
+        'error'
+      );
+    }
+  }, [pendingGuestDataset, token, syncState, dataset, addToast]);
+
+  const startFreshDriveBookmarks = useCallback(() => {
+    setPendingGuestDataset(null);
+    setIsTransferModalOpen(false);
+    addToast('Loaded Google Drive bookmarks. Guest data preserved on this device.', 'info');
+  }, [addToast]);
+
+  const cancelGuestTransfer = useCallback(() => {
+    setPendingGuestDataset(null);
+    setIsTransferModalOpen(false);
+    // Retain guest session
+    logoutGoogle();
+    loginAsGuest();
+    addToast('Cancelled sign-in. Retained Guest Mode session.', 'info');
+  }, [loginAsGuest, addToast]);
+
+  // Clear guest data action (Requirement 7)
+  const clearGuestData = useCallback(() => {
+    clearGuestBookmarks();
+    if (isGuest) {
+      setDataset({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        bookmarks: [],
+      });
+    }
+    addToast('Permanently deleted all guest bookmarks stored on this device.', 'info');
+  }, [isGuest, addToast]);
+
   const logout = () => {
+    if (isGuest) {
+      setIsGuestState(false);
+      setGuestSessionActive(false);
+      setUser(null);
+      setToken(null);
+      setDataset({ version: 1, updatedAt: new Date().toISOString(), bookmarks: [] });
+      setSelectedIds([]);
+      addToast('Exited Guest mode', 'info');
+      return;
+    }
+
     logoutGoogle();
     setUser(null);
     setToken(null);
@@ -1140,11 +1409,27 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       value={{
         user,
         token,
+        isGuest,
         isAuthenticating,
         loginError,
         loginWithGoogle,
         loginWithDirectToken,
+        loginAsGuest,
         logout,
+        clearGuestData,
+        isGuestDrivePromptOpen,
+        openGuestDrivePrompt,
+        closeGuestDrivePrompt,
+        isTransferModalOpen,
+        transferModalInfo,
+        executeTransferGuestBookmarks,
+        startFreshDriveBookmarks,
+        cancelGuestTransfer,
+        legalModalState,
+        openLegalModal,
+        closeLegalModal,
+        hasAcceptedConsent,
+        acceptConsent,
         syncState,
         manualSync,
         renameStorageFolder,
@@ -1168,6 +1453,8 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setViewMode,
         themeMode,
         setThemeMode,
+        isDark,
+        toggleTheme,
         clearFilters,
         selectedIds,
         toggleSelectId,

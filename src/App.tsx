@@ -9,8 +9,11 @@ import { LoginPage } from './pages/LoginPage';
 import { CleanupPage } from './pages/CleanupPage';
 import { StatisticsPage } from './pages/StatisticsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { LegalPage } from './pages/LegalPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
+import { Footer } from './components/common/Footer';
 import { StatsCards } from './components/common/StatsCards';
 import { EmptyState } from './components/common/EmptyState';
 import { ToastContainer } from './components/common/Toast';
@@ -25,6 +28,9 @@ import { CategoryManagerModal } from './components/modals/CategoryManagerModal';
 import { ImportModal } from './components/modals/ImportModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { ConflictDialog } from './components/modals/ConflictDialog';
+import { GuestDrivePromptModal } from './components/modals/GuestDrivePromptModal';
+import { GuestTransferModal } from './components/modals/GuestTransferModal';
+import { LegalModal } from './components/legal/LegalModal';
 import { Bookmark, SortOption } from './types/bookmark';
 import {
   ArrowUpDown,
@@ -33,11 +39,14 @@ import {
   Folder,
   Tag,
   Plus,
+  Info,
+  HardDrive,
 } from 'lucide-react';
 
 const DashboardContent: React.FC = () => {
   const {
     user,
+    isGuest,
     activeNavView,
     setActiveNavView,
     filteredBookmarks,
@@ -53,6 +62,17 @@ const DashboardContent: React.FC = () => {
     clearFilters,
     deleteBookmark,
     bulkDelete,
+    loginWithGoogle,
+    isGuestDrivePromptOpen,
+    closeGuestDrivePrompt,
+    isTransferModalOpen,
+    transferModalInfo,
+    executeTransferGuestBookmarks,
+    startFreshDriveBookmarks,
+    cancelGuestTransfer,
+    legalModalState,
+    openLegalModal,
+    closeLegalModal,
   } = useBookmarks();
 
   // Mobile navigation drawer state
@@ -141,6 +161,22 @@ const DashboardContent: React.FC = () => {
 
         {/* Content Container */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-24">
+          {/* Subtle Guest Mode Banner (Requirement 4 & 5) */}
+          {isGuest && (
+            <div className="mb-5 p-3 sm:p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200 shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="truncate sm:overflow-visible">
+                  <strong className="font-semibold">Guest mode</strong> — your bookmarks are stored only on this device.
+                </span>
+              </div>
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 shrink-0 font-mono">
+                <HardDrive className="w-3.5 h-3.5" />
+                <span>bookmarks-guest-data</span>
+              </div>
+            </div>
+          )}
+
           {/* Subpages Routing */}
           {activeNavView === 'cleanup' ? (
             <CleanupPage
@@ -155,7 +191,14 @@ const DashboardContent: React.FC = () => {
               onOpenExport={() => setIsExportModalOpen(true)}
               onNavigateCleanup={() => setActiveNavView('cleanup')}
             />
-          ) : (
+          ) : activeNavView === 'legal' ? (
+            <LegalPage />
+          ) : (activeNavView === 'all' ||
+              activeNavView === 'favorites' ||
+              activeNavView === 'pinned' ||
+              activeNavView === 'recent' ||
+              activeNavView === 'categories' ||
+              activeNavView === 'tags') ? (
             /* Main Bookmarks Dashboard */
             <>
               {/* Stats Cards Top Section */}
@@ -335,8 +378,13 @@ const DashboardContent: React.FC = () => {
                 )}
               </section>
             </>
+          ) : (
+            <NotFoundPage />
           )}
         </main>
+
+        {/* Global Footer with Legal Policies */}
+        <Footer onOpenLegal={(docId) => openLegalModal(docId)} />
       </div>
 
       {/* Floating Bulk Action Bar */}
@@ -407,6 +455,30 @@ const DashboardContent: React.FC = () => {
 
       {/* Drive Conflict Resolution Dialog */}
       <ConflictDialog />
+
+      {/* Guest Drive Sync Prompt Modal */}
+      <GuestDrivePromptModal
+        isOpen={isGuestDrivePromptOpen}
+        onClose={closeGuestDrivePrompt}
+        onContinueWithGoogle={() => loginWithGoogle()}
+      />
+
+      {/* Guest Transfer to Drive Modal */}
+      <GuestTransferModal
+        isOpen={isTransferModalOpen}
+        guestCount={transferModalInfo.guestCount}
+        driveCount={transferModalInfo.driveCount}
+        onTransfer={executeTransferGuestBookmarks}
+        onStartFresh={startFreshDriveBookmarks}
+        onCancel={cancelGuestTransfer}
+      />
+
+      {/* Legal Document Modal */}
+      <LegalModal
+        isOpen={legalModalState.isOpen}
+        initialDocId={legalModalState.docId}
+        onClose={closeLegalModal}
+      />
 
       {/* Toast Notifications Container */}
       <ToastContainer />

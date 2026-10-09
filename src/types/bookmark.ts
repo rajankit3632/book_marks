@@ -25,7 +25,10 @@ export interface GoogleUser {
   name: string;
   email: string;
   picture: string;
+  isGuest?: boolean;
 }
+
+export type AuthMode = 'google' | 'guest';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error' | 'conflict';
 
@@ -62,7 +65,8 @@ export type ActiveNavView =
   | 'tags'
   | 'cleanup'
   | 'statistics'
-  | 'settings';
+  | 'settings'
+  | 'legal';
 
 export interface ToastMessage {
   id: string;
