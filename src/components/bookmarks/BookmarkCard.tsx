@@ -46,7 +46,7 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
 
   return (
     <div
-      className={`group relative bg-white dark:bg-slate-900 rounded-2xl border transition-all duration-200 flex flex-col justify-between overflow-hidden ${
+      className={`group relative bg-white dark:bg-slate-900 rounded-2xl border transition-all duration-200 flex flex-col justify-between overflow-hidden min-w-0 ${
         isSelected
           ? 'border-blue-500 shadow-md ring-2 ring-blue-500/20'
           : bookmark.pinned
@@ -55,9 +55,9 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
       }`}
     >
       {/* Top Bar: Selection Checkbox & Priority badges & Fast Pin/Star */}
-      <div className="p-4 pb-2">
-        <div className="flex items-start justify-between gap-2 mb-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <div className="p-4 pb-2 flex-1 flex flex-col min-w-0">
+        <div className="bookmark-card-header flex items-start justify-between gap-3 mb-2.5 min-w-0 w-full">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             {/* Multi-select checkbox */}
             <input
               type="checkbox"
@@ -68,7 +68,7 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
             />
 
             {/* Favicon / Globe */}
-            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-700/80 overflow-hidden mt-0.5">
               {bookmark.favicon && !faviconError ? (
                 <img
                   src={bookmark.favicon}
@@ -82,28 +82,28 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
               )}
             </div>
 
-            {/* Title & Domain */}
-            <div className="min-w-0">
+            {/* Title & Domain Container */}
+            <div className="bookmark-title-container min-w-0 flex-1">
               <button
                 onClick={() => openBookmark(bookmark)}
                 title={bookmark.title}
-                className="text-sm font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 truncate text-left block leading-tight group-hover:underline cursor-pointer"
+                className="bookmark-title text-sm font-bold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 text-left block leading-snug group-hover:underline cursor-pointer line-clamp-2 w-full break-words"
               >
                 {bookmark.title}
               </button>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block mt-0.5">
                 {domain}
               </span>
             </div>
           </div>
 
-          {/* Quick Favorite & Pin Toggles */}
-          <div className="flex items-center gap-0.5 shrink-0">
+          {/* Quick Favorite & Pin Toggles (Header Actions) */}
+          <div className="bookmark-header-actions flex items-center gap-1 shrink-0 ml-1.5">
             <button
               onClick={() => togglePin(bookmark.id)}
               aria-label={bookmark.pinned ? 'Unpin bookmark' : 'Pin bookmark'}
               title={bookmark.pinned ? 'Unpin bookmark' : 'Pin bookmark'}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
                 bookmark.pinned
                   ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60'
                   : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -116,7 +116,7 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
               onClick={() => toggleFavorite(bookmark.id)}
               aria-label={bookmark.favorite ? 'Remove from favorites' : 'Add to favorites'}
               title={bookmark.favorite ? 'Remove from favorites' : 'Add to favorites'}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
                 bookmark.favorite
                   ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/60'
                   : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -129,30 +129,30 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
 
         {/* Description */}
         {bookmark.description ? (
-          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed mb-3">
+          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed mb-3 break-words min-w-0">
             {bookmark.description}
           </p>
         ) : (
-          <p className="text-xs text-slate-400 dark:text-slate-500 italic mb-3">
+          <p className="text-xs text-slate-400 dark:text-slate-500 italic mb-3 min-w-0">
             No description provided.
           </p>
         )}
 
         {/* URL Display */}
-        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 truncate mb-3">
-          <span className="truncate">{bookmark.url}</span>
+        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 min-w-0 truncate mb-3">
+          <span className="truncate min-w-0 flex-1">{bookmark.url}</span>
         </div>
 
         {/* Category & Tags Chips */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 mt-auto min-w-0">
           {bookmark.category && (
             <button
               onClick={() => setSelectedCategory(bookmark.category)}
               title={`Filter by ${bookmark.category}`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-950/40 dark:hover:text-blue-300 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-950/40 dark:hover:text-blue-300 transition-colors cursor-pointer max-w-full truncate"
             >
-              <Folder className="w-2.5 h-2.5" />
-              <span>{bookmark.category}</span>
+              <Folder className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">{bookmark.category}</span>
             </button>
           )}
 
@@ -162,17 +162,17 @@ export const BookmarkCard: React.FC<BookmarkCardProps> = ({
                 key={t}
                 onClick={() => setSelectedTag(t)}
                 title={`Filter by #${t}`}
-                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50/80 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50/80 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors cursor-pointer max-w-full truncate"
               >
-                <Tag className="w-2.5 h-2.5" />
-                <span>#{t}</span>
+                <Tag className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">#{t}</span>
               </button>
             ))}
         </div>
       </div>
 
       {/* Bottom Actions Bar */}
-      <div className="px-4 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+      <div className="px-4 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 min-w-0 gap-2">
         <div className="flex items-center gap-1">
           {/* Notes indicator/trigger */}
           <button
