@@ -75,9 +75,6 @@ export const LoginPage: React.FC = () => {
     acceptConsent();
 
     const clientIdToUse = getGoogleClientId();
-    console.log('[LoginPage] Initiating Google Sign-In with Client ID:', clientIdToUse);
-    console.log('[LoginPage] Origin making request:', currentOrigin);
-
     await loginWithGoogle(clientIdToUse || undefined);
   };
 
@@ -91,9 +88,12 @@ export const LoginPage: React.FC = () => {
     loginAsGuest();
   };
 
-  const isPopupClosedError =
+  const isOAuthConfigError =
     loginError?.toLowerCase().includes('popup') ||
-    loginError?.toLowerCase().includes('origin');
+    loginError?.toLowerCase().includes('origin') ||
+    loginError?.toLowerCase().includes('verification') ||
+    loginError?.toLowerCase().includes('denied') ||
+    loginError?.toLowerCase().includes('blocked');
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between items-center px-4 py-6 relative overflow-hidden">
@@ -153,27 +153,41 @@ export const LoginPage: React.FC = () => {
               </div>
               <p className="text-rose-700 dark:text-rose-300 text-[11px]">{loginError}</p>
 
-              {/* Actionable Origin Helper inside Error */}
-              {isPopupClosedError && (
+              {/* Actionable OAuth Configuration Helper inside Error */}
+              {isOAuthConfigError && (
                 <div className="p-3 bg-white/95 dark:bg-slate-900/95 rounded-xl border border-rose-200 dark:border-rose-900 space-y-2.5 text-[11px]">
                   <div className="font-bold text-slate-800 dark:text-slate-200">
-                    How to fix &quot;Error 401: invalid_client / no registered origin&quot;:
+                    Troubleshooting Google Sign-In in Google Cloud Console:
                   </div>
                   <div className="space-y-1.5 text-slate-600 dark:text-slate-300">
                     <p>
-                      1. Open{' '}
+                      <strong>If Google showed &quot;Access blocked: has not completed the Google verification process&quot;:</strong>{' '}
+                      Open{' '}
+                      <a
+                        href="https://console.cloud.google.com/auth/audience"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 font-semibold underline inline-flex items-center gap-0.5"
+                      >
+                        Google Auth Platform &rarr; Audience
+                        <ExternalLink className="w-2.5 h-2.5 inline" />
+                      </a>{' '}
+                      and either publish the app from <strong>Testing</strong> to <strong>In production</strong> (all requested scopes are non-sensitive) or add the user under <strong>Test users</strong>.
+                    </p>
+                    <p>
+                      <strong>If Google showed &quot;Error 401: invalid_client / origin_mismatch&quot;:</strong>{' '}
+                      Open{' '}
                       <a
                         href="https://console.cloud.google.com/apis/credentials"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-blue-600 dark:text-blue-400 font-semibold underline inline-flex items-center gap-0.5"
                       >
-                        Google Cloud Console Credentials
+                        Credentials
                         <ExternalLink className="w-2.5 h-2.5 inline" />
-                      </a>
+                      </a>{' '}
+                      &rarr; your OAuth 2.0 Web Client ID &rarr; add these under <strong>Authorized JavaScript origins</strong>:
                     </p>
-                    <p>2. Click your OAuth 2.0 Web Client ID.</p>
-                    <p>3. Under <strong>Authorized JavaScript origins</strong>, ensure both origins below are added:</p>
                   </div>
 
                   {/* Origin 1: Current development / preview origin */}
@@ -302,8 +316,8 @@ export const LoginPage: React.FC = () => {
               />
               <span className="leading-snug">
                 I agree to the{' '}
-                <button
-                  type="button"
+                <a
+                  href="/terms"
                   onClick={(e) => {
                     e.preventDefault();
                     handleOpenDoc('terms');
@@ -311,10 +325,10 @@ export const LoginPage: React.FC = () => {
                   className="text-blue-600 dark:text-blue-400 font-semibold hover:underline inline cursor-pointer"
                 >
                   Terms and Conditions
-                </button>{' '}
+                </a>{' '}
                 and{' '}
-                <button
-                  type="button"
+                <a
+                  href="/privacy"
                   onClick={(e) => {
                     e.preventDefault();
                     handleOpenDoc('privacy');
@@ -322,7 +336,7 @@ export const LoginPage: React.FC = () => {
                   className="text-blue-600 dark:text-blue-400 font-semibold hover:underline inline cursor-pointer"
                 >
                   Privacy Policy
-                </button>
+                </a>
                 .
               </span>
             </label>
@@ -356,47 +370,71 @@ export const LoginPage: React.FC = () => {
       {/* Footer with Links to all 6 Legal & Support Pages */}
       <footer className="w-full max-w-2xl text-center z-10 pt-4 pb-2 space-y-2">
         <nav aria-label="Footer legal links" className="flex items-center flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <button
-            onClick={() => handleOpenDoc('terms')}
+          <a
+            href="/terms"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('terms');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
           >
             Terms
-          </button>
+          </a>
           <span>&bull;</span>
-          <button
-            onClick={() => handleOpenDoc('privacy')}
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('privacy');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
           >
-            Privacy
-          </button>
+            Privacy Policy
+          </a>
           <span>&bull;</span>
-          <button
-            onClick={() => handleOpenDoc('cookies')}
+          <a
+            href="/cookies"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('cookies');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
           >
             Cookies
-          </button>
+          </a>
           <span>&bull;</span>
-          <button
-            onClick={() => handleOpenDoc('disclaimer')}
+          <a
+            href="/disclaimer"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('disclaimer');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
           >
             Disclaimer
-          </button>
+          </a>
           <span>&bull;</span>
-          <button
-            onClick={() => handleOpenDoc('acceptable-use')}
+          <a
+            href="/acceptable-use"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('acceptable-use');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
           >
             Acceptable Use
-          </button>
+          </a>
           <span>&bull;</span>
-          <button
-            onClick={() => handleOpenDoc('contact')}
+          <a
+            href="/contact"
+            onClick={(e) => {
+              e.preventDefault();
+              handleOpenDoc('contact');
+            }}
             className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer font-medium text-slate-700 dark:text-slate-300"
           >
             Support
-          </button>
+          </a>
         </nav>
 
         <p className="text-[11px] text-slate-400 dark:text-slate-500">

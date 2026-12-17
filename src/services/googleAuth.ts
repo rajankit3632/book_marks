@@ -13,11 +13,17 @@ declare global {
               error?: string;
               expires_in?: number;
               error_description?: string;
+              scope?: string;
             }) => void;
             error_callback?: (err: any) => void;
           }) => {
             requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
           };
+          hasGrantedAllScopes?: (
+            tokenResponse: { scope?: string },
+            firstScope: string,
+            ...restScopes: string[]
+          ) => boolean;
           revoke?: (token: string, done: () => void) => void;
         };
       };
@@ -25,10 +31,16 @@ declare global {
   }
 }
 
-const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const USERINFO_PROFILE_SCOPE = 'https://www.googleapis.com/auth/userinfo.profile';
-const USERINFO_EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const USERINFO_PROFILE_SCOPE = 'https://www.googleapis.com/auth/userinfo.profile';
+export const USERINFO_EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
 
+/**
+ * Minimal, non-sensitive Google OAuth 2.0 scopes required by BOOKMARKS:
+ * - openid, userinfo.email, userinfo.profile: display signed-in user identity
+ * - drive.file: non-sensitive, per-file access limited strictly to files/folders
+ *   created or opened by this application (My Drive/Bookmarks/bookmark.json)
+ */
 export const REQUIRED_SCOPES = [
   'openid',
   USERINFO_EMAIL_SCOPE,
@@ -289,24 +301,21 @@ export async function requestGoogleSignIn(rawClientId: string): Promise<{ token:
   }
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  console.log('[Google OAuth] Initializing Token Client');
-  console.log('[Google OAuth] Origin making request:', currentOrigin);
-  console.log('[Google OAuth] Client ID in use:', clientId);
-  console.log('[Google OAuth] Requested Scopes:', REQUIRED_SCOPES);
+  console.log('[Google OAuth] Initializing Token Client for origin:', currentOrigin);
 
   return new Promise((resolve, reject) => {
     try {
       const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
         client_id: clientId,
         scope: REQUIRED_SCOPES,
-        callback: async (resp: any) => {
-          console.log('[Google OAuth] Token callback received:', resp);
-
+        callback: async (resp) => {
+          // Never log the raw response object because it contains access_token
           if (resp.error) {
-            console.error('[Google OAuth] Callback Error:', resp);
+            console.error('[Google OAuth] Authorization error:', resp.error, resp.error_description || '');
             let message = resp.error_description || resp.error || 'Google authorization failed.';
             if (resp.error === 'access_denied') {
-              message = 'Access was denied. Please approve Google Drive permissions to use Bookmarks.';
+              message =
+                'Google access was denied or blocked. If you saw "has not completed the Google verification process", the OAuth app in Google Cloud Console is still in Testing mode (only listed Test users can sign in until published to In production). Otherwise, please approve Google Drive permission to sync bookmarks.';
             } else if (resp.error === 'idpiframe_initialization_failed') {
               message = `Google authorization initialization failed. Verify that "${currentOrigin}" is listed under "Authorized JavaScript origins" in Google Cloud Console.`;
             }
@@ -315,8 +324,23 @@ export async function requestGoogleSignIn(rawClientId: string): Promise<{ token:
           }
 
           if (!resp.access_token) {
-            console.error('[Google OAuth] No access token received:', resp);
+            console.error('[Google OAuth] No access token received from Google.');
             reject(new Error('No access token received from Google'));
+            return;
+          }
+
+          // Verify granular consent: ensure the user granted per-file Google Drive access
+          const grantedDriveScope = window.google?.accounts?.oauth2?.hasGrantedAllScopes
+            ? window.google.accounts.oauth2.hasGrantedAllScopes(resp, DRIVE_FILE_SCOPE)
+            : !resp.scope || resp.scope.split(/\s+/).includes(DRIVE_FILE_SCOPE);
+
+          if (!grantedDriveScope) {
+            console.warn('[Google OAuth] Required drive.file scope was not granted.');
+            reject(
+              new Error(
+                'Google Drive per-file permission (drive.file) was not granted. Please sign in again and allow access to files created by BOOKMARKS so your bookmarks can sync.'
+              )
+            );
             return;
           }
 
@@ -324,18 +348,17 @@ export async function requestGoogleSignIn(rawClientId: string): Promise<{ token:
             const user = await fetchGoogleUserProfile(resp.access_token);
             const expiresIn = Number(resp.expires_in) || 3600;
             storeAuthSession(resp.access_token, user, expiresIn);
-            console.log('[Google OAuth] Successfully authenticated:', user.email);
             resolve({ token: resp.access_token, user });
           } catch (err: any) {
-            console.error('[Google OAuth] Profile fetch failure:', err);
+            console.error('[Google OAuth] Profile fetch failure:', err?.message || 'Unknown error');
             reject(new Error(err.message || 'Failed to fetch user profile with received token'));
           }
         },
         error_callback: (err: any) => {
-          console.error('[Google OAuth] error_callback triggered:', err);
+          console.error('[Google OAuth] error_callback triggered:', err?.type || 'unknown');
           let message = 'Google Sign-In failed.';
           if (err?.type === 'popup_closed') {
-            message = `Google sign-in popup was closed before completing authorization. If you saw "Error 401: invalid_client / no registered origin" in the popup, check that "${currentOrigin}" is added under Authorized JavaScript origins in Google Cloud Console.`;
+            message = `Google sign-in popup was closed before completing authorization. If Google showed "Access blocked: has not completed the Google verification process", the OAuth app in Google Cloud Console is in Testing mode — switch Audience to "In production" (or add the account under Test users). If you saw "Error 401: invalid_client / origin_mismatch", verify "${currentOrigin}" is under Authorized JavaScript origins.`;
           } else if (err?.type === 'popup_failed_to_open') {
             message = `Google sign-in popup was blocked by your browser. Please allow popups for ${currentOrigin} and try again.`;
           } else if (err?.message) {
@@ -349,7 +372,7 @@ export async function requestGoogleSignIn(rawClientId: string): Promise<{ token:
 
       tokenClient.requestAccessToken({ prompt: 'select_account' });
     } catch (err: any) {
-      console.error('[Google OAuth] Exception invoking initTokenClient:', err);
+      console.error('[Google OAuth] Exception invoking initTokenClient:', err?.message || 'Unknown error');
       reject(new Error(err?.message || 'Failed to initialize Google token client'));
     }
   });

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BookmarkProvider, useBookmarks } from './context/BookmarkContext';
 import { LoginPage } from './pages/LoginPage';
 import { CleanupPage } from './pages/CleanupPage';
@@ -31,6 +31,8 @@ import { ConflictDialog } from './components/modals/ConflictDialog';
 import { GuestDrivePromptModal } from './components/modals/GuestDrivePromptModal';
 import { GuestTransferModal } from './components/modals/GuestTransferModal';
 import { LegalModal } from './components/legal/LegalModal';
+import { LegalViewer } from './components/legal/LegalViewer';
+import { LegalDocId } from './data/legalPolicies';
 import { Bookmark, SortOption } from './types/bookmark';
 import {
   ArrowUpDown,
@@ -41,12 +43,42 @@ import {
   Plus,
   Info,
   HardDrive,
+  BookmarkCheck,
+  ArrowLeft,
+  Sun,
+  Moon,
 } from 'lucide-react';
+
+function getPublicLegalDocFromPath(pathname: string): LegalDocId | null {
+  const normalized = pathname.replace(/\/+$/, '').toLowerCase();
+  switch (normalized) {
+    case '/privacy':
+    case '/privacy-policy':
+      return 'privacy';
+    case '/terms':
+    case '/terms-of-service':
+      return 'terms';
+    case '/cookies':
+    case '/cookie-policy':
+      return 'cookies';
+    case '/disclaimer':
+      return 'disclaimer';
+    case '/acceptable-use':
+      return 'acceptable-use';
+    case '/contact':
+    case '/support':
+      return 'contact';
+    default:
+      return null;
+  }
+}
 
 const DashboardContent: React.FC = () => {
   const {
     user,
     isGuest,
+    isDark,
+    toggleTheme,
     activeNavView,
     setActiveNavView,
     filteredBookmarks,
@@ -75,6 +107,19 @@ const DashboardContent: React.FC = () => {
     closeLegalModal,
   } = useBookmarks();
 
+  // Track direct public legal routes (/privacy, /terms, etc.) so they remain publicly accessible without login
+  const [publicLegalDoc, setPublicLegalDoc] = useState<LegalDocId | null>(() =>
+    typeof window !== 'undefined' ? getPublicLegalDocFromPath(window.location.pathname) : null
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPublicLegalDoc(getPublicLegalDocFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   // Mobile navigation drawer state
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -95,6 +140,79 @@ const DashboardContent: React.FC = () => {
     isBulk?: boolean;
     bulkIds?: string[];
   }>({ isOpen: false });
+
+  // Serve direct public legal pages (/privacy, /terms, etc.) without requiring authentication
+  if (publicLegalDoc) {
+    const handleExitPublicLegal = () => {
+      try {
+        window.history.pushState({}, '', '/');
+      } catch {
+        // Fallback
+      }
+      setPublicLegalDoc(null);
+    };
+
+    const handlePublicDocChange = (docId: LegalDocId) => {
+      setPublicLegalDoc(docId);
+      try {
+        window.history.replaceState({}, '', `/${docId}`);
+      } catch {
+        // Fallback
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+        <header className="w-full border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                handleExitPublicLegal();
+              }}
+              className="flex items-center gap-2 font-bold text-sm tracking-tight uppercase text-slate-900 dark:text-white"
+            >
+              <span className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+                <BookmarkCheck className="w-4 h-4" />
+              </span>
+              <span>BOOKMARKS</span>
+            </a>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleExitPublicLegal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{user ? 'Back to Bookmarks' : 'Back to Sign In'}</span>
+              </button>
+              <button
+                onClick={toggleTheme}
+                type="button"
+                aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs transition-colors cursor-pointer"
+              >
+                {isDark ? (
+                  <Moon className="w-4 h-4 text-amber-300 fill-amber-300/30" />
+                ) : (
+                  <Sun className="w-4 h-4 text-amber-500 fill-amber-500/30" />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <LegalViewer
+            initialDocId={publicLegalDoc}
+            onDocChange={handlePublicDocChange}
+            isModal={false}
+          />
+        </main>
+      </div>
+    );
+  }
 
   if (!user) {
     return <LoginPage />;

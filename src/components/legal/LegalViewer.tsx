@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LegalDocId,
   LEGAL_DOCUMENTS,
@@ -20,16 +20,27 @@ import {
 interface LegalViewerProps {
   initialDocId?: LegalDocId;
   onClose?: () => void;
+  onDocChange?: (docId: LegalDocId) => void;
   isModal?: boolean;
 }
 
 export const LegalViewer: React.FC<LegalViewerProps> = ({
   initialDocId = 'terms',
   onClose,
+  onDocChange,
   isModal = false,
 }) => {
   const [activeDocId, setActiveDocId] = useState<LegalDocId>(initialDocId);
   const [copiedEmail, setCopiedEmail] = useState(false);
+
+  useEffect(() => {
+    setActiveDocId(initialDocId);
+  }, [initialDocId]);
+
+  const handleSelectDoc = (docId: LegalDocId) => {
+    setActiveDocId(docId);
+    onDocChange?.(docId);
+  };
 
   const doc = LEGAL_DOCUMENTS[activeDocId] || LEGAL_DOCUMENTS.terms;
 
@@ -74,7 +85,7 @@ export const LegalViewer: React.FC<LegalViewerProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveDocId(item.id)}
+                  onClick={() => handleSelectDoc(item.id)}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left transition-colors cursor-pointer ${
                     active
                       ? 'bg-blue-600 text-white shadow-xs'

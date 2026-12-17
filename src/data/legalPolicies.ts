@@ -133,9 +133,9 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocument> = {
           {
             title: 'A. Google Sign-In Mode',
             content: [
-              '• Profile Information: When you sign in with Google, Google Identity Services provides your display name, email address, and avatar image. This information is displayed in the application header and settings to confirm your identity.',
-              '• Access Token: An OAuth 2.0 access token is received directly from Google and stored strictly in browser runtime memory. It is used solely to authorize direct requests to Google Drive APIs.',
-              '• Bookmark Storage: Your bookmarks are saved in your personal Google Drive in the file "My Drive/bookmarks/bookmark.json". We request only the restricted "https://www.googleapis.com/auth/drive.file" scope, meaning the application cannot read, modify, or view any other files in your Drive.',
+              '• Profile Information: When you sign in with Google, Google Identity Services provides your display name, email address, and avatar image via the non-sensitive openid, userinfo.email, and userinfo.profile scopes. This information is displayed in the application header and settings to confirm your identity.',
+              '• Access Token: An OAuth 2.0 access token is received directly from Google in the browser and held in runtime memory and browser sessionStorage for the current tab session only (cleared upon sign-out or closing the tab). It is used solely to authorize direct client-side requests to Google Drive APIs.',
+              '• Bookmark Storage: Your bookmarks are saved in your personal Google Drive at "My Drive/Bookmarks/bookmark.json". We request only the non-sensitive, per-file "https://www.googleapis.com/auth/drive.file" scope, meaning the application can only access files and folders it creates or opens and cannot read, modify, or view any other files in your Drive.',
             ],
           },
           {
@@ -149,7 +149,14 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocument> = {
         ],
       },
       {
-        heading: '2. No Telemetry, Tracking, or Advertising',
+        heading: '2. Google API Services User Data Policy (Limited Use)',
+        content: [
+          'BOOKMARKS\'s use and transfer to any other app of information received from Google APIs adheres to the Google API Services User Data Policy (https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.',
+          'Google user data is accessed solely to display your signed-in profile and to read, save, and synchronize your personal bookmark file ("bookmark.json") directly between your browser and your own Google Drive. We never sell, share, or transfer Google user data to third parties or use it for advertising or AI/ML model training.',
+        ],
+      },
+      {
+        heading: '3. No Telemetry, Tracking, or Advertising',
         content: [
           '• We do not use Google Analytics, Meta Pixel, tracking pixels, or third-party advertising networks.',
           '• We do not profile your browsing habits, monitor which links you click, or monetize your bookmark data.',
@@ -157,7 +164,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocument> = {
         ],
       },
       {
-        heading: '3. Data Retention and User Control',
+        heading: '4. Data Retention and User Control',
         content: [
           '• Total Data Ownership: You have full control over your data at all times.',
           '• Export: You can export your entire bookmark collection at any time as a standard JSON backup file.',
@@ -166,19 +173,19 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocument> = {
         ],
       },
       {
-        heading: '4. Third-Party Services',
+        heading: '5. Third-Party Services',
         content: [
           'The application integrates directly with Google Identity Services (GIS) and Google Drive API. Your interaction with Google services is governed by Google\'s Privacy Policy (https://policies.google.com/privacy) and Google Terms of Service.',
         ],
       },
       {
-        heading: '5. Security Limitations',
+        heading: '6. Security Limitations',
         content: [
           'While communications with Google APIs use secure HTTPS connections and Google OAuth 2.0 standards, you are responsible for maintaining the physical security of your device, browser, and Google account credentials.',
         ],
       },
       {
-        heading: '6. Privacy Inquiries',
+        heading: '7. Privacy Inquiries',
         content: [
           `If you have questions about this Privacy Policy or your data rights, please contact: ${PRIVACY_EMAIL_CONFIG} (Configurable project privacy contact).`,
         ],
@@ -214,11 +221,9 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocument> = {
           {
             title: 'Authentication & Drive Sync Keys (Google Sign-In)',
             content: [
-              '• "bookmarks_user": Caches your Google user profile name, email, and avatar for immediate UI rendering.',
-              '• "bookmarks_token": Stores the OAuth access token for session continuity.',
-              '• "bookmarks_drive_folder_id": Caches the Google Drive ID of the "Bookmarks" folder.',
-              '• "bookmarks_drive_file_id": Caches the Google Drive ID of "bookmark.json".',
-              '• "bookmarks_drive_folder_name": Caches the verified folder name in your Google Drive.',
+              '• "bookmarks_oauth_user" (sessionStorage): Caches your Google user profile name, email, and avatar for the current browser tab session.',
+              '• "bookmarks_oauth_access_token" & "bookmarks_oauth_expires_at" (sessionStorage): Holds the short-lived OAuth access token and expiry timestamp for the current browser tab session (cleared on sign-out or tab close).',
+              '• "bookmarks_drive_folder_id" / "bookmarks_drive_file_id" / "bookmarks_drive_folder_name": Caches the verified Google Drive resource IDs for your Bookmarks folder and "bookmark.json".',
             ],
           },
           {

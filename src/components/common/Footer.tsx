@@ -84,7 +84,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLegal }) => {
         </p>
         <p className="flex items-center gap-1 font-mono">
           <ShieldCheck className="w-3 h-3 text-emerald-500" />
-          <span>Restricted drive.file OAuth scope &bull; No remote DB</span>
+          <span>Per-file drive.file OAuth scope &bull; No remote DB</span>
         </p>
       </div>
     </footer>

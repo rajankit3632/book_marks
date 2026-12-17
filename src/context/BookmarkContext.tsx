@@ -141,6 +141,7 @@ interface BookmarkContextType {
   bulkPin: (ids: string[], isPinned: boolean) => Promise<boolean>;
   bulkChangeCategory: (ids: string[], newCategory: string) => Promise<boolean>;
   bulkAddTag: (ids: string[], tag: string) => Promise<boolean>;
+  bulkAddTags: (ids: string[], tags: string[]) => Promise<boolean>;
   bulkRemoveTag: (ids: string[], tag: string) => Promise<boolean>;
 
   // Category management
@@ -546,10 +547,10 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Queues save with debouncing to coalesce rapid keystrokes/mutations into a single write
   const queueSaveToDrive = useCallback(
-    (newDataset: BookmarkDataset, immediate: boolean = false): Promise<boolean> => {
+    async (newDataset: BookmarkDataset, immediate: boolean = false): Promise<boolean> => {
       if (isGuest) {
         saveGuestBookmarks(newDataset);
-        return Promise.resolve(true);
+        return true;
       }
 
       try {
@@ -559,7 +560,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       pendingDatasetRef.current = newDataset;
 
       if (!token || !syncState.fileId) {
-        return Promise.resolve(false);
+        return false;
       }
 
       if (debounceTimerRef.current) {
@@ -568,7 +569,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (immediate) {
-        executeNextDriveWrite();
+        await executeNextDriveWrite();
       } else {
         debounceTimerRef.current = setTimeout(() => {
           debounceTimerRef.current = null;
@@ -576,7 +577,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }, 350);
       }
 
-      return Promise.resolve(true);
+      return true;
     },
     [isGuest, token, syncState.fileId, executeNextDriveWrite]
   );
@@ -1537,11 +1538,33 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const bulkChangeCategory = async (ids: string[], newCategory: string): Promise<boolean> => {
+    const cleanInput = newCategory.trim();
+    if (!cleanInput || ids.length === 0) return false;
+
+    const existingMatch = categories.find(
+      (c) => c.toLowerCase() === cleanInput.toLowerCase()
+    );
+    const resolvedCategory = existingMatch || cleanInput;
+
+    if (!existingMatch) {
+      const updatedCustom = [...customCategories, resolvedCategory];
+      setCustomCategories(updatedCustom);
+      try {
+        localStorage.setItem(LOCAL_STORAGE_CUSTOM_CATS, JSON.stringify(updatedCustom));
+      } catch {}
+    }
+
     const now = new Date().toISOString();
     const set = new Set(ids);
-    const updatedList = dataset.bookmarks.map((b) =>
-      set.has(b.id) ? { ...b, category: newCategory, updatedAt: now } : b
-    );
+    let targetCount = 0;
+
+    const updatedList = dataset.bookmarks.map((b) => {
+      if (!set.has(b.id)) return b;
+      targetCount += 1;
+      return { ...b, category: resolvedCategory, updatedAt: now };
+    });
+
+    if (targetCount === 0) return false;
 
     const newDataset: BookmarkDataset = {
       ...dataset,
@@ -1550,33 +1573,77 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
-    addToast(`Moved ${ids.length} bookmarks to "${newCategory}"`, 'info');
+    await syncDatasetToDrive(newDataset);
+    addToast(
+      `Moved ${targetCount} bookmark${targetCount === 1 ? '' : 's'} to "${resolvedCategory}"`,
+      'success'
+    );
+    return true;
+  };
+
+  const bulkAddTags = async (ids: string[], tags: string[]): Promise<boolean> => {
+    if (!ids.length || !tags.length) return false;
+
+    const normalizedSet = new Set<string>();
+    const cleanTags: string[] = [];
+    for (const raw of tags) {
+      const normalized = raw.trim().replace(/^#+/, '').trim().toLowerCase();
+      if (normalized && !normalizedSet.has(normalized)) {
+        normalizedSet.add(normalized);
+        cleanTags.push(normalized);
+      }
+    }
+
+    if (cleanTags.length === 0) return false;
+
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    let targetCount = 0;
+
+    const updatedList = dataset.bookmarks.map((b) => {
+      if (!idSet.has(b.id)) return b;
+      targetCount += 1;
+
+      const existingLower = new Set(b.tags.map((t) => t.trim().toLowerCase()));
+      const newTagsForBookmark = cleanTags.filter((t) => !existingLower.has(t));
+      if (newTagsForBookmark.length === 0) {
+        return b;
+      }
+
+      return {
+        ...b,
+        tags: [...b.tags, ...newTagsForBookmark],
+        updatedAt: now,
+      };
+    });
+
+    if (targetCount === 0) return false;
+
+    const newDataset: BookmarkDataset = {
+      ...dataset,
+      updatedAt: now,
+      bookmarks: updatedList,
+    };
+
+    setDataset(newDataset);
+    await syncDatasetToDrive(newDataset);
+
+    if (cleanTags.length === 1) {
+      addToast(
+        `Added #${cleanTags[0]} to ${targetCount} bookmark${targetCount === 1 ? '' : 's'}`,
+        'success'
+      );
+    } else {
+      addToast(
+        `Added ${cleanTags.length} tags to ${targetCount} bookmark${targetCount === 1 ? '' : 's'}`,
+        'success'
+      );
+    }
     return true;
   };
 
   const bulkAddTag = async (ids: string[], tag: string): Promise<boolean> => {
-    const cleanTag = tag.trim().toLowerCase();
-    if (!cleanTag) return false;
-    const now = new Date().toISOString();
-    const set = new Set(ids);
-
-    const updatedList = dataset.bookmarks.map((b) => {
-      if (!set.has(b.id)) return b;
-      if (b.tags.includes(cleanTag)) return b;
-      return { ...b, tags: [...b.tags, cleanTag], updatedAt: now };
-    });
-
-    const newDataset: BookmarkDataset = {
-      ...dataset,
-      updatedAt: now,
-      bookmarks: updatedList,
-    };
-
-    setDataset(newDataset);
-    syncDatasetToDrive(newDataset);
-    addToast(`Added #${cleanTag} to ${ids.length} bookmarks`, 'info');
-    return true;
+    return bulkAddTags(ids, [tag]);
   };
 
   const bulkRemoveTag = async (ids: string[], tag: string): Promise<boolean> => {
@@ -1604,7 +1671,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Category management
   const createCategory = (name: string) => {
     const clean = name.trim();
-    if (!clean || categories.includes(clean)) return;
+    if (!clean || categories.some((c) => c.toLowerCase() === clean.toLowerCase())) return;
     const updated = [...customCategories, clean];
     setCustomCategories(updated);
     try {
@@ -1927,6 +1994,7 @@ export const BookmarkProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         bulkPin,
         bulkChangeCategory,
         bulkAddTag,
+        bulkAddTags,
         bulkRemoveTag,
         createCategory,
         createCategoriesBulk,
